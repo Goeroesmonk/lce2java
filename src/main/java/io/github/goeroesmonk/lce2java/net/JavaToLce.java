@@ -1,0 +1,865 @@
+package io.github.goeroesmonk.lce2java.net;
+
+import io.github.goeroesmonk.lce2java.data.ChatText;
+import io.github.goeroesmonk.lce2java.data.LceSounds;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufAllocator;
+import net.raphimc.viaproxy.util.logging.Logger;
+
+import io.netty.buffer.ByteBufUtil;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Translates Java 1.7.10 play packets (server -> client) into LCE packets.
+ */
+public final class JavaToLce {
+
+    private static final Map<String, Integer> ATTRIBUTES = Map.of(
+            "generic.maxHealth", 0, "generic.followRange", 1, "generic.knockbackResistance", 2, "generic.movementSpeed", 3,
+            "generic.attackDamage", 4, "horse.jumpStrength", 5, "zombie.spawnReinforcements", 6
+    );
+
+    private final ByteBufAllocator alloc;
+    private final EntityMap entities;
+    private final LceSession session;
+    private final boolean debug;
+
+    int dimension;
+    int gameMode;
+    /** Chunks the LCE client can have: |chunk x / z| < limit. */
+    private final int chunkLimit;
+    private final int xzSize;
+
+    // ------------------------------------------------------------------ world offset
+    // LCE worlds are at most 320 chunks wide around 0,0. The plugin keeps the player near the LCE origin: LCE x = Java x - ox.
+    // When the player gets near the LCE edge, the offset moves (re-centering): the cached chunks are sent again at their
+    // new LCE coordinates and the entities are moved along.
+
+    /** World offset in blocks (multiples of 16). */
+    int ox, oz;
+    /** The first position of this world came: the offset is set. */
+    boolean havePos;
+    /** Java chunk -> LCE world packets (in Java coordinates) to send again after re-centering. */
+    private final Map<Long, List<byte[]>> world = new HashMap<>();
+
+    private static long key(final int cx, final int cz) {
+        return ((long) cx << 32) | (cz & 0xFFFFFFFFL);
+    }
+
+    private int limitChunks() {
+        return this.dimension == -1 ? Math.max(this.chunkLimit / 8, 4) : this.dimension == 1 ? 9 : this.chunkLimit;
+    }
+
+    /** Is the player (Java block coordinates) far enough from the LCE origin to re-center? */
+    boolean needsRecenter(final double x, final double z) {
+        final int limit = limitChunks() * 16;
+        final int t = Math.max(limit - 12 * 16, limit / 2);
+        return Math.abs(x - this.ox) > t || Math.abs(z - this.oz) > t;
+    }
+
+    /** Moves the LCE origin to (x, z): hides the chunks, sends them again shifted and moves the entities. */
+    void recenter(final double x, final double z, final List<ByteBuf> out) {
+        for (long k : this.world.keySet()) {
+            final int cx = (int) (k >> 32), cz = (int) k;
+            if (inWorld(cx, cz)) out.add(ChunkWriter.visibility(this.alloc, cx - (this.ox >> 4), cz - (this.oz >> 4), false));
+        }
+        final int nx = Math.floorDiv((int) Math.floor(x), 16) * 16, nz = Math.floorDiv((int) Math.floor(z), 16) * 16;
+        if (this.havePos && (nx != this.ox || nz != this.oz)) {
+            Logger.LOGGER.info("[lce2java] re-centering the LCE world on " + nx + ", " + nz);
+        }
+        this.ox = nx;
+        this.oz = nz;
+        this.havePos = true;
+        for (Map.Entry<Long, List<byte[]>> e : this.world.entrySet()) {
+            final int cx = (int) (e.getKey() >> 32), cz = (int) (long) e.getKey();
+            if (!inWorld(cx, cz)) continue;
+            out.add(ChunkWriter.visibility(this.alloc, cx - (this.ox >> 4), cz - (this.oz >> 4), true));
+            for (byte[] p : e.getValue()) out.add(patch(p));
+        }
+        for (Map.Entry<Integer, int[]> e : this.entities.positions().entrySet()) {
+            final int[] pos = e.getValue();
+            final byte[] rot = this.entities.rotation(e.getKey());
+            final ByteBuf b = pkt(0x22);
+            b.writeShort(e.getKey());
+            b.writeInt(pos[0] - this.ox * 32);
+            b.writeInt(pos[1]);
+            b.writeInt(pos[2] - this.oz * 32);
+            b.writeByte(rot[0]);
+            b.writeByte(rot[1]);
+            out.add(b);
+        }
+    }
+
+    /** Keeps a world packet (Java coordinates) for re-centering and sends it shifted when it is inside the LCE world. */
+    private void world(final ByteBuf b, final int cx, final int cz, final List<ByteBuf> out) {
+        final byte[] bytes = ByteBufUtil.getBytes(b);
+        b.release();
+        final long k = key(cx, cz);
+        final int id = bytes[0] & 0xFF;
+        if (id == 0x32) { // visibility
+            if (bytes[9] == 0) this.world.remove(k);
+            if (inWorld(cx, cz)) out.add(patch(bytes));
+            return;
+        }
+        List<byte[]> list = this.world.get(k);
+        if (list == null || (id == 0x33 && (bytes[1] & 1) != 0)) {
+            list = new ArrayList<>(2);
+            this.world.put(k, list);
+        }
+        if (list.size() < 1024) list.add(bytes);
+        if (inWorld(cx, cz)) out.add(patch(bytes));
+    }
+
+    /** A copy of a world packet with its coordinates moved into LCE space. */
+    private ByteBuf patch(final byte[] bytes) {
+        final ByteBuf b = this.alloc.buffer(bytes.length);
+        b.writeBytes(bytes);
+        final int cox = this.ox >> 4, coz = this.oz >> 4;
+        switch (bytes[0] & 0xFF) {
+            case 0x33 -> {
+                b.setInt(2, b.getInt(2) - this.ox);
+                b.setInt(8, b.getInt(8) - this.oz);
+            }
+            case 0x34 -> {
+                b.setShort(1, b.getShort(1) - cox);
+                b.setShort(3, b.getShort(3) - coz);
+            }
+            case 0x35 -> {
+                b.setInt(1, b.getInt(1) - this.ox);
+                b.setInt(6, b.getInt(6) - this.oz);
+            }
+            case 0x32 -> {
+                b.setInt(1, b.getInt(1) - cox);
+                b.setInt(5, b.getInt(5) - coz);
+            }
+            default -> {
+            }
+        }
+        return b;
+    }
+
+    JavaToLce(final ByteBufAllocator alloc, final EntityMap entities, final LceSession session, final int xzSize, final boolean debug) {
+        this.alloc = alloc;
+        this.entities = entities;
+        this.session = session;
+        this.xzSize = xzSize;
+        this.chunkLimit = xzSize / 2;
+        this.debug = debug;
+    }
+
+    private ByteBuf pkt(final int id) {
+        final ByteBuf b = this.alloc.buffer();
+        b.writeByte(id);
+        return b;
+    }
+
+    public ByteBuf chat(final String text) {
+        final ByteBuf b = pkt(0x03);
+        b.writeShort(0);      // e_ChatCustom
+        b.writeShort(1 << 4); // 1 string, 0 ints
+        Types.writeLce(b, text);
+        return b;
+    }
+
+    private int lvl() {
+        return ChunkWriter.levelIdx(this.dimension);
+    }
+
+    /** Is this Java chunk inside the LCE world (with the current offset)? */
+    private boolean inWorld(final int javaCx, final int javaCz) {
+        final int limit = limitChunks();
+        final int cx = javaCx - (this.ox >> 4), cz = javaCz - (this.oz >> 4);
+        return cx >= -limit && cx < limit && cz >= -limit && cz < limit;
+    }
+
+    private static int angle(final float deg) {
+        return (int) (deg * 256.0F / 360.0F);
+    }
+
+    public void translate(final int id, final ByteBuf in, final List<ByteBuf> out) throws Exception {
+        switch (id) {
+            case 0x00 -> { // keep alive: answer it ourselves, the LCE client also gets one
+                final int v = in.readInt();
+                this.session.toJavaKeepAlive(v);
+                final ByteBuf b = pkt(0x00);
+                b.writeInt(v);
+                out.add(b);
+            }
+            case 0x01 -> in.skipBytes(in.readableBytes()); // join game: handled at login
+            case 0x02 -> { // chat
+                final String text = ChatText.toLegacy(Types.readJava(in));
+                if (!text.isEmpty()) out.add(chat(text));
+            }
+            case 0x03 -> {
+                final ByteBuf b = pkt(0x04);
+                b.writeLong(in.readLong());
+                b.writeLong(in.readLong());
+                out.add(b);
+            }
+            case 0x04 -> { // equipment
+                final ByteBuf b = pkt(0x05);
+                b.writeInt(this.entities.lce(in.readInt()));
+                b.writeShort(in.readShort());
+                Types.itemJavaToLce(in, b);
+                out.add(b);
+            }
+            case 0x05 -> { // spawn position
+                final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+                if (!this.havePos && this.world.isEmpty()) { // chunks may come before the first position
+                    this.ox = Math.floorDiv(x, 16) * 16;
+                    this.oz = Math.floorDiv(z, 16) * 16;
+                }
+                final ByteBuf b = pkt(0x06);
+                b.writeInt(x - this.ox);
+                b.writeInt(y);
+                b.writeInt(z - this.oz);
+                out.add(b);
+            }
+            case 0x06 -> { // health (+ LCE damage source)
+                final ByteBuf b = pkt(0x08);
+                b.writeFloat(in.readFloat());
+                b.writeShort(in.readShort());
+                b.writeFloat(in.readFloat());
+                b.writeByte(0);
+                out.add(b);
+            }
+            case 0x07 -> { // respawn
+                final int dim = in.readInt();
+                final int diff = in.readUnsignedByte();
+                final int gm = in.readUnsignedByte();
+                final String lt = Types.readJava(in);
+                this.dimension = dim;
+                this.gameMode = gm & 7;
+                this.entities.clear();
+                this.world.clear();
+                this.havePos = false;
+                final ByteBuf b = pkt(0x09);
+                b.writeByte(dim);
+                b.writeByte(gm);
+                b.writeShort(256);
+                Types.writeLce(b, levelType(lt));
+                b.writeLong(0);
+                b.writeByte(diff);
+                b.writeBoolean(true);
+                b.writeShort(this.entities.selfLce);
+                b.writeShort(this.xzSize);
+                b.writeByte(8);
+                out.add(b);
+            }
+            case 0x08 -> { // position: 1.7 y = eyes
+                final double x = in.readDouble(), y = in.readDouble(), z = in.readDouble();
+                final float yaw = in.readFloat(), pitch = in.readFloat();
+                final boolean onGround = in.readBoolean();
+                if (!this.havePos || needsRecenter(x, z)) recenter(x, z, out);
+                this.session.serverPosition(x, y, z, yaw, pitch);
+                final ByteBuf b = pkt(0x0D);
+                b.writeDouble(x - this.ox);
+                b.writeDouble(y);
+                b.writeDouble(y - 1.62);
+                b.writeDouble(z - this.oz);
+                b.writeFloat(yaw);
+                b.writeFloat(pitch);
+                b.writeByte(onGround ? 1 : 0);
+                out.add(b);
+            }
+            case 0x09 -> { // held item
+                final ByteBuf b = pkt(0x10);
+                b.writeShort(in.readByte());
+                out.add(b);
+            }
+            case 0x0A -> { // use bed
+                final ByteBuf b = pkt(0x11);
+                b.writeInt(this.entities.lce(in.readInt()));
+                b.writeByte(0);
+                b.writeInt(in.readInt() - this.ox);
+                b.writeByte(in.readUnsignedByte());
+                b.writeInt(in.readInt() - this.oz);
+                out.add(b);
+            }
+            case 0x0B -> { // animation
+                final ByteBuf b = pkt(0x12);
+                b.writeInt(this.entities.lce(Types.readVarInt(in)));
+                b.writeByte(in.readUnsignedByte());
+                out.add(b);
+            }
+            case 0x0C -> spawnPlayer(in, out);
+            case 0x0D -> {
+                final ByteBuf b = pkt(0x16);
+                b.writeInt(this.entities.lce(in.readInt()));
+                b.writeInt(this.entities.lce(in.readInt()));
+                out.add(b);
+            }
+            case 0x0E -> spawnObject(in, out);
+            case 0x0F -> { // mob
+                final int eid = this.entities.lce(Types.readVarInt(in));
+                final int type = in.readUnsignedByte();
+                final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+                final byte yaw = in.readByte(), pitch = in.readByte(), head = in.readByte();
+                final short vx = in.readShort(), vy = in.readShort(), vz = in.readShort();
+                this.entities.setPos(eid, x, y, z);
+                final ByteBuf b = pkt(0x18);
+                b.writeShort(eid);
+                b.writeByte(type);
+                b.writeInt(x - this.ox * 32);
+                b.writeInt(y);
+                b.writeInt(z - this.oz * 32);
+                b.writeByte(yaw);
+                b.writeByte(pitch);
+                b.writeByte(head);
+                b.writeShort(vx);
+                b.writeShort(vy);
+                b.writeShort(vz);
+                Types.metadataJavaToLce(in, b);
+                this.entities.rotate(eid, yaw, pitch);
+                out.add(b);
+            }
+            case 0x10 -> { // painting
+                final ByteBuf b = pkt(0x19);
+                b.writeInt(this.entities.lce(Types.readVarInt(in)));
+                Types.writeLce(b, Types.readJava(in));
+                b.writeInt(in.readInt() - this.ox);
+                b.writeInt(in.readInt());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeInt(in.readInt());
+                out.add(b);
+            }
+            case 0x11 -> { // xp orb
+                final int eid = this.entities.lce(Types.readVarInt(in));
+                final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+                this.entities.setPos(eid, x, y, z);
+                final ByteBuf b = pkt(0x1A);
+                b.writeInt(eid);
+                b.writeInt(x - this.ox * 32);
+                b.writeInt(y);
+                b.writeInt(z - this.oz * 32);
+                b.writeShort(in.readShort());
+                out.add(b);
+            }
+            case 0x12 -> { // velocity (LCE: short id without the 0x800 "small" flag, ids are < 2048)
+                final ByteBuf b = pkt(0x1C);
+                b.writeShort(this.entities.lce(in.readInt()) & 0x7FF);
+                b.writeShort(in.readShort());
+                b.writeShort(in.readShort());
+                b.writeShort(in.readShort());
+                out.add(b);
+            }
+            case 0x13 -> { // destroy
+                final int count = in.readUnsignedByte();
+                final int[] ids = new int[count];
+                for (int i = 0; i < count; i++) ids[i] = in.readInt();
+                for (int start = 0; start < count; start += 127) {
+                    final int n = Math.min(127, count - start);
+                    final ByteBuf b = pkt(0x1D);
+                    b.writeByte(n);
+                    for (int i = start; i < start + n; i++) b.writeInt(this.entities.lce(ids[i]));
+                    out.add(b);
+                }
+                for (int e : ids) this.entities.remove(e);
+            }
+            case 0x14 -> {
+                final ByteBuf b = pkt(0x1E);
+                b.writeShort(this.entities.lce(in.readInt()));
+                out.add(b);
+            }
+            case 0x15 -> {
+                final int eid = this.entities.lce(in.readInt());
+                final byte dx = in.readByte(), dy = in.readByte(), dz = in.readByte();
+                this.entities.move(eid, dx, dy, dz);
+                final ByteBuf b = pkt(0x1F);
+                b.writeShort(eid);
+                b.writeByte(dx);
+                b.writeByte(dy);
+                b.writeByte(dz);
+                out.add(b);
+            }
+            case 0x16 -> { // look: LCE wants deltas
+                final int eid = this.entities.lce(in.readInt());
+                final byte yaw = in.readByte(), pitch = in.readByte();
+                final byte[] old = this.entities.rotate(eid, yaw, pitch);
+                final ByteBuf b = pkt(0x20);
+                b.writeShort(eid);
+                b.writeByte(yaw - old[0]);
+                b.writeByte(pitch - old[1]);
+                out.add(b);
+            }
+            case 0x17 -> {
+                final int eid = this.entities.lce(in.readInt());
+                final byte dx = in.readByte(), dy = in.readByte(), dz = in.readByte();
+                final byte yaw = in.readByte(), pitch = in.readByte();
+                final byte[] old = this.entities.rotate(eid, yaw, pitch);
+                this.entities.move(eid, dx, dy, dz);
+                final ByteBuf b = pkt(0x21);
+                b.writeShort(eid);
+                b.writeByte(dx);
+                b.writeByte(dy);
+                b.writeByte(dz);
+                b.writeByte(yaw - old[0]);
+                b.writeByte(pitch - old[1]);
+                out.add(b);
+            }
+            case 0x18 -> { // teleport (absolute)
+                final int eid = this.entities.lce(in.readInt());
+                final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+                final byte yaw = in.readByte(), pitch = in.readByte();
+                this.entities.rotate(eid, yaw, pitch);
+                this.entities.setPos(eid, x, y, z);
+                final ByteBuf b = pkt(0x22);
+                b.writeShort(eid);
+                b.writeInt(x - this.ox * 32);
+                b.writeInt(y);
+                b.writeInt(z - this.oz * 32);
+                b.writeByte(yaw);
+                b.writeByte(pitch);
+                out.add(b);
+            }
+            case 0x19 -> eidByte(in, out, 0x23);
+            case 0x1A -> eidByte(in, out, 0x26);
+            case 0x1B -> { // attach
+                final int rider = in.readInt(), vehicle = in.readInt();
+                final boolean leash = in.readBoolean();
+                final ByteBuf b = pkt(0x27);
+                b.writeInt(this.entities.lce(rider));
+                b.writeInt(vehicle < 0 ? -1 : this.entities.lce(vehicle));
+                b.writeByte(leash ? 1 : 0);
+                out.add(b);
+            }
+            case 0x1C -> { // metadata
+                final ByteBuf b = pkt(0x28);
+                b.writeInt(this.entities.lce(in.readInt()));
+                Types.metadataJavaToLce(in, b);
+                out.add(b);
+            }
+            case 0x1D -> { // effect
+                final ByteBuf b = pkt(0x29);
+                b.writeInt(this.entities.lce(in.readInt()));
+                b.writeByte(in.readByte());
+                b.writeByte(in.readByte());
+                b.writeShort(in.readShort());
+                out.add(b);
+            }
+            case 0x1E -> eidByte(in, out, 0x2A);
+            case 0x1F -> copy(in, out, 0x2B, "fss");
+            case 0x20 -> attributes(in, out);
+            case 0x21 -> { // chunk
+                final int cx = in.readInt(), cz = in.readInt();
+                final boolean groundUp = in.readBoolean();
+                final int mask = in.readUnsignedShort(), add = in.readUnsignedShort();
+                final int size = in.readInt();
+                final byte[] compressed = new byte[size];
+                in.readBytes(compressed);
+                if (groundUp && mask == 0) {
+                    world(ChunkWriter.visibility(this.alloc, cx, cz, false), cx, cz, out);
+                    return;
+                }
+                final byte[] data = ChunkWriter.inflate(compressed, 0, size);
+                ChunkWriter.convert(this.alloc, cx, cz, groundUp, mask, add, this.dimension == 0, data, 0, this.dimension, p -> world(p, cx, cz, out));
+            }
+            case 0x22 -> { // multi block change
+                final int cx = in.readInt(), cz = in.readInt();
+                final int count = in.readShort();
+                in.readInt(); // data size
+                final int[] records = new int[count];
+                for (int i = 0; i < count; i++) records[i] = in.readInt();
+                for (int start = 0; start < count; start += 31) {
+                    final int n = Math.min(31, count - start);
+                    final ByteBuf b = pkt(0x34);
+                    b.writeShort(cx);
+                    b.writeShort(cz);
+                    b.writeByte(n | (lvl() << 5));
+                    for (int i = start; i < start + n; i++) {
+                        final int r = records[i];
+                        final int x = (r >>> 28) & 15, z = (r >>> 24) & 15, y = (r >>> 16) & 0xFF;
+                        final int block = Blocks.block((r >>> 4) & 0xFFF, r & 15);
+                        b.writeShort((x << 12) | (z << 8) | 0x80);
+                        b.writeByte(y);
+                        b.writeByte(block >> 4);
+                        b.writeByte(block & 15);
+                    }
+                    world(b, cx, cz, out);
+                }
+            }
+            case 0x23 -> { // block change
+                final int x = in.readInt(), y = in.readUnsignedByte(), z = in.readInt();
+                final int id2 = Types.readVarInt(in), meta = in.readUnsignedByte();
+                final int block = Blocks.block(id2, meta & 15);
+                final ByteBuf b = pkt(0x35);
+                b.writeInt(x);
+                b.writeByte(y);
+                b.writeInt(z);
+                b.writeShort(block >> 4);
+                b.writeByte((lvl() << 4) | (block & 15));
+                world(b, x >> 4, z >> 4, out);
+            }
+            case 0x24 -> { // block action
+                final ByteBuf b = pkt(0x36);
+                b.writeInt(in.readInt() - this.ox);
+                b.writeShort(in.readShort());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeByte(in.readUnsignedByte());
+                b.writeByte(in.readUnsignedByte());
+                b.writeShort(Blocks.block(Types.readVarInt(in), 0) >> 4);
+                out.add(b);
+            }
+            case 0x25 -> { // block break animation
+                final ByteBuf b = pkt(0x37);
+                b.writeInt(this.entities.lce(Types.readVarInt(in)));
+                b.writeInt(in.readInt() - this.ox);
+                b.writeInt(in.readInt());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeByte(in.readByte());
+                out.add(b);
+            }
+            case 0x26 -> { // map chunk bulk
+                final int count = in.readShort();
+                final int len = in.readInt();
+                final boolean sky = in.readBoolean();
+                final byte[] compressed = new byte[len];
+                in.readBytes(compressed);
+                final int[][] meta = new int[count][4];
+                for (int i = 0; i < count; i++) {
+                    meta[i][0] = in.readInt();
+                    meta[i][1] = in.readInt();
+                    meta[i][2] = in.readUnsignedShort();
+                    meta[i][3] = in.readUnsignedShort();
+                }
+                final byte[] data = ChunkWriter.inflate(compressed, 0, len);
+                int off = 0;
+                for (int[] m : meta) {
+                    final int sections = Integer.bitCount(m[2]), adds = Integer.bitCount(m[3]);
+                    final int size = sections * (4096 + 2048 + 2048 + (sky ? 2048 : 0)) + adds * 2048 + 256;
+                    final int cx = m[0], cz = m[1];
+                    ChunkWriter.convert(this.alloc, cx, cz, true, m[2], m[3], sky, data, off, this.dimension, p -> world(p, cx, cz, out));
+                    off += size;
+                }
+            }
+            case 0x27 -> { // explosion
+                final float x = in.readFloat(), y = in.readFloat(), z = in.readFloat(), r = in.readFloat();
+                final int count = in.readInt();
+                final byte[] records = new byte[count * 3];
+                in.readBytes(records);
+                final ByteBuf b = pkt(0x3C);
+                b.writeBoolean(false);
+                b.writeDouble(x - this.ox);
+                b.writeDouble(y);
+                b.writeDouble(z - this.oz);
+                b.writeFloat(r);
+                b.writeInt(count);
+                b.writeBytes(records);
+                b.writeFloat(in.readFloat());
+                b.writeFloat(in.readFloat());
+                b.writeFloat(in.readFloat());
+                out.add(b);
+            }
+            case 0x28 -> { // level event
+                final ByteBuf b = pkt(0x3D);
+                b.writeInt(in.readInt());
+                b.writeInt(in.readInt() - this.ox);
+                b.writeByte(in.readByte());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeInt(in.readInt());
+                b.writeBoolean(in.readBoolean());
+                out.add(b);
+            }
+            case 0x29 -> { // named sound -> LCE sound index
+                final String name = Types.readJava(in);
+                final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+                final float volume = in.readFloat();
+                final int pitch = in.readUnsignedByte();
+                final int sound = LceSounds.id(name);
+                if (sound >= 0) {
+                    final ByteBuf b = pkt(0x3E);
+                    b.writeInt(sound);
+                    b.writeInt(x - this.ox * 8);
+                    b.writeInt(y);
+                    b.writeInt(z - this.oz * 8);
+                    b.writeFloat(volume);
+                    b.writeFloat(pitch / 63.0F);
+                    out.add(b);
+                } else if (this.debug) {
+                    Logger.LOGGER.info("[lce2java] no LCE sound for " + name);
+                }
+            }
+            case 0x2A -> in.skipBytes(in.readableBytes()); // particles: LCE names differ, dropped
+            case 0x2B -> { // game state
+                final int reason = in.readUnsignedByte();
+                final float value = in.readFloat();
+                if (reason == 3) this.gameMode = (int) value;
+                final ByteBuf b = pkt(0x46);
+                b.writeByte(reason);
+                b.writeByte((int) value);
+                out.add(b);
+            }
+            case 0x2C -> { // global entity (lightning)
+                final ByteBuf b = pkt(0x47);
+                b.writeInt(this.entities.lce(Types.readVarInt(in)));
+                b.writeByte(in.readByte());
+                b.writeInt(in.readInt() - this.ox * 32);
+                b.writeInt(in.readInt());
+                b.writeInt(in.readInt() - this.oz * 32);
+                out.add(b);
+            }
+            case 0x2D -> { // open window
+                final int window = in.readUnsignedByte(), type = in.readUnsignedByte();
+                final String title = Types.readJava(in);
+                final int slots = in.readUnsignedByte();
+                final boolean useTitle = in.readBoolean();
+                final int eid = type == 11 ? in.readInt() : 0;
+                final ByteBuf b = pkt(0x64);
+                b.writeByte(window);
+                b.writeByte(type);
+                b.writeByte(slots);
+                b.writeBoolean(useTitle);
+                if (type == 11) b.writeInt(this.entities.lce(eid));
+                if (useTitle) Types.writeLce(b, title); // 1.7 window titles are plain text
+                out.add(b);
+            }
+            case 0x2E -> copy(in, out, 0x65, "b");
+            case 0x2F -> {
+                final ByteBuf b = pkt(0x67);
+                b.writeByte(in.readByte());
+                b.writeShort(in.readShort());
+                Types.itemJavaToLce(in, b);
+                out.add(b);
+            }
+            case 0x30 -> {
+                final ByteBuf b = pkt(0x68);
+                b.writeByte(in.readByte());
+                final int count = in.readShort();
+                b.writeShort(count);
+                for (int i = 0; i < count; i++) Types.itemJavaToLce(in, b);
+                out.add(b);
+            }
+            case 0x31 -> copy(in, out, 0x69, "bss");
+            case 0x32 -> copy(in, out, 0x6A, "bsb");
+            case 0x33 -> { // sign (+ verified / censored)
+                final ByteBuf b = pkt(0x82);
+                b.writeInt(in.readInt() - this.ox);
+                b.writeShort(in.readShort());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeBoolean(true);
+                b.writeBoolean(false);
+                for (int i = 0; i < 4; i++) Types.writeLce(b, Types.readJava(in));
+                out.add(b);
+            }
+            case 0x34 -> { // map data
+                final int mapId = Types.readVarInt(in);
+                final int len = in.readUnsignedShort();
+                final ByteBuf b = pkt(0x83);
+                b.writeShort(358);
+                b.writeShort(mapId);
+                b.writeShort(len);
+                b.writeBytes(in, len);
+                out.add(b);
+            }
+            case 0x35 -> { // tile entity data
+                final ByteBuf b = pkt(0x84);
+                b.writeInt(in.readInt() - this.ox);
+                b.writeShort(in.readShort());
+                b.writeInt(in.readInt() - this.oz);
+                b.writeByte(in.readUnsignedByte());
+                final short len = in.readShort();
+                if (len < 0) {
+                    b.writeShort(-1);
+                } else {
+                    final byte[] gz = new byte[len];
+                    in.readBytes(gz);
+                    final byte[] raw = Nbt.shiftXZ(Types.gunzip(gz), -this.ox, -this.oz);
+                    b.writeShort(raw.length);
+                    b.writeBytes(raw);
+                }
+                out.add(b);
+            }
+            case 0x36 -> { // sign editor
+                final ByteBuf b = pkt(0x85);
+                b.writeByte(0);
+                b.writeInt(in.readInt() - this.ox);
+                b.writeInt(in.readInt());
+                b.writeInt(in.readInt() - this.oz);
+                out.add(b);
+            }
+            case 0x39 -> copy(in, out, 0xCA, "bff");
+            case 0x3B -> { // scoreboard objective
+                final ByteBuf b = pkt(0xCE);
+                Types.writeLce(b, Types.readJava(in));
+                Types.writeLce(b, Types.readJava(in));
+                b.writeByte(in.readByte());
+                out.add(b);
+            }
+            case 0x3C -> { // score
+                final ByteBuf b = pkt(0xCF);
+                Types.writeLce(b, Types.readJava(in));
+                final byte action = in.readByte();
+                b.writeByte(action);
+                if (action != 1) {
+                    Types.writeLce(b, Types.readJava(in));
+                    b.writeInt(in.readInt());
+                }
+                out.add(b);
+            }
+            case 0x3D -> {
+                final ByteBuf b = pkt(0xD0);
+                b.writeByte(in.readByte());
+                Types.writeLce(b, Types.readJava(in));
+                out.add(b);
+            }
+            case 0x3E -> { // teams
+                final ByteBuf b = pkt(0xD1);
+                Types.writeLce(b, Types.readJava(in));
+                final byte mode = in.readByte();
+                b.writeByte(mode);
+                if (mode == 0 || mode == 2) {
+                    Types.writeLce(b, Types.readJava(in));
+                    Types.writeLce(b, Types.readJava(in));
+                    Types.writeLce(b, Types.readJava(in));
+                    b.writeByte(in.readByte());
+                }
+                if (mode == 0 || mode == 3 || mode == 4) {
+                    final int count = in.readShort();
+                    b.writeShort(count);
+                    for (int i = 0; i < count; i++) Types.writeLce(b, Types.readJava(in));
+                }
+                out.add(b);
+            }
+            case 0x40 -> this.session.kick(ChatText.toLegacy(Types.readJava(in)));
+            default -> {
+                // statistics, player list, tab complete, plugin messages: nothing in LCE for them
+                in.skipBytes(in.readableBytes());
+            }
+        }
+    }
+
+    static String levelType(final String javaType) {
+        return "flat".equalsIgnoreCase(javaType) ? "flat" : "default";
+    }
+
+    private void spawnPlayer(final ByteBuf in, final List<ByteBuf> out) {
+        final int javaId = Types.readVarInt(in);
+        final String uuid = Types.readJava(in);
+        String name = Types.readJava(in);
+        final int props = Types.readVarInt(in);
+        for (int i = 0; i < props; i++) {
+            Types.readJava(in);
+            Types.readJava(in);
+            Types.readJava(in);
+        }
+        final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+        final byte yaw = in.readByte(), pitch = in.readByte();
+        final short item = in.readShort();
+        final int eid = this.entities.lce(javaId);
+        this.entities.setPos(eid, x, y, z);
+        final long xuid = uuid.hashCode() * 0x9E3779B97F4A7C15L ^ name.hashCode();
+        final ByteBuf b = pkt(0x14);
+        b.writeInt(eid);
+        Types.writeLce(b, name);
+        b.writeInt(x - this.ox * 32);
+        b.writeInt(y);
+        b.writeInt(z - this.oz * 32);
+        b.writeByte(yaw);
+        b.writeByte(pitch);
+        b.writeByte(yaw);          // head
+        b.writeShort(item < 0 ? 0 : item);
+        b.writeLong(xuid);
+        b.writeLong(xuid);
+        b.writeByte(0);            // player index
+        b.writeInt(0);             // skin (default)
+        b.writeInt(0);             // cape
+        b.writeInt(0);             // privileges
+        Types.metadataJavaToLce(in, b);
+        this.entities.rotate(eid, yaw, pitch);
+        out.add(b);
+    }
+
+    private void spawnObject(final ByteBuf in, final List<ByteBuf> out) {
+        final int eid = this.entities.lce(Types.readVarInt(in));
+        final int type = in.readByte();
+        final int x = in.readInt(), y = in.readInt(), z = in.readInt();
+        final byte pitch = in.readByte(), yaw = in.readByte();
+        int data = in.readInt();
+        short vx = 0, vy = 0, vz = 0;
+        if (data > 0) {
+            vx = in.readShort();
+            vy = in.readShort();
+            vz = in.readShort();
+        }
+        if (data > 0 && (type == 60 || type == 90 || type == 63 || type == 64 || type == 66 || type == 61 || type == 62 || type == 65 || type == 73 || type == 75)) {
+            data = this.entities.lce(data); // owner entity id
+        } else if (type == 70) { // falling block: id | meta << 16
+            final int block = Blocks.block(data & 0xFFFF, (data >> 16) & 15);
+            data = (block >> 4) | ((block & 15) << 16);
+        }
+        this.entities.rotate(eid, yaw, pitch);
+        if (type != 71 && type != 77) this.entities.setPos(eid, x, y, z); // item frames / leash knots hang on blocks
+        final ByteBuf b = pkt(0x17);
+        b.writeShort(eid);
+        b.writeByte(type);
+        b.writeInt(x - this.ox * 32);
+        b.writeInt(y);
+        b.writeInt(z - this.oz * 32);
+        b.writeByte(yaw);
+        b.writeByte(pitch);
+        b.writeInt(data);
+        if (data > -1) {
+            b.writeShort(vx);
+            b.writeShort(vy);
+            b.writeShort(vz);
+        }
+        out.add(b);
+    }
+
+    private void attributes(final ByteBuf in, final List<ByteBuf> out) {
+        final int eid = this.entities.lce(in.readInt());
+        final int count = in.readInt();
+        final ByteBuf body = this.alloc.buffer();
+        int written = 0;
+        try {
+            for (int i = 0; i < count; i++) {
+                final String key = Types.readJava(in);
+                final double base = in.readDouble();
+                final int mods = in.readShort();
+                in.skipBytes(mods * (16 + 8 + 1));
+                final Integer attr = ATTRIBUTES.get(key);
+                if (attr == null) continue;
+                body.writeShort(attr);
+                body.writeDouble(base);
+                body.writeShort(0); // modifiers have LCE-only ids: left out
+                written++;
+            }
+            if (written > 0) {
+                final ByteBuf b = pkt(0x2C);
+                b.writeInt(eid);
+                b.writeInt(written);
+                b.writeBytes(body);
+                out.add(b);
+            }
+        } finally {
+            body.release();
+        }
+    }
+
+    private void eidByte(final ByteBuf in, final List<ByteBuf> out, final int lceId) {
+        final ByteBuf b = pkt(lceId);
+        b.writeInt(this.entities.lce(in.readInt()));
+        b.writeByte(in.readByte());
+        out.add(b);
+    }
+
+    /** b=byte s=short i=int f=float l=long */
+    private void copy(final ByteBuf in, final List<ByteBuf> out, final int lceId, final String spec) {
+        final ByteBuf b = pkt(lceId);
+        for (int i = 0; i < spec.length(); i++) {
+            switch (spec.charAt(i)) {
+                case 'b' -> b.writeByte(in.readByte());
+                case 's' -> b.writeShort(in.readShort());
+                case 'i', 'f' -> b.writeInt(in.readInt());
+                case 'l' -> b.writeLong(in.readLong());
+                default -> throw new IllegalStateException(spec);
+            }
+        }
+        out.add(b);
+    }
+
+}

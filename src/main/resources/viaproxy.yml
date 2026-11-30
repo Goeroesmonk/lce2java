@@ -1,0 +1,5 @@
+name: "lce2java"
+version: "${version}"
+author: "Goeroesmonk"
+main: "io.github.goeroesmonk.lce2java.LcePlugin"
+min-version: "3.4.0"
