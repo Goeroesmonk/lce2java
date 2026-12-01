@@ -774,30 +774,10 @@ public final class JavaToLce {
                 b.writeBytes(in, len);
                 out.add(b);
             }
-            case 0x35 -> { // tile entity data
-                final ByteBuf b = pkt(0x84);
-                b.writeInt(in.readInt() - this.ox);
-                b.writeShort(in.readShort());
-                b.writeInt(in.readInt() - this.oz);
-                final int action = in.readUnsignedByte();
-                b.writeByte(action);
-                final short len = in.readShort();
-                if (len < 0) {
-                    b.writeShort(-1);
-                } else {
-                    final byte[] gz = new byte[len];
-                    in.readBytes(gz);
-                    final byte[] nbt = Types.gunzip(gz);
-                    // skulls: only the flat fields LCE knows (Java's nested SkullOwner data crashes the client)
-                    final byte[] raw = action == 4 ? Nbt.skull(nbt, -this.ox, -this.oz) : Nbt.shiftXZ(nbt, -this.ox, -this.oz);
-                    if (raw == null || raw.length > Short.MAX_VALUE) {
-                        b.release();
-                        return;
-                    }
-                    b.writeShort(raw.length);
-                    b.writeBytes(raw);
-                }
-                out.add(b);
+            case 0x35 -> { // tile entity data: not sent
+                // LCE clients don't accept TileEntityDataPacket (0x84) from the server: they drop it, and older
+                // builds leave its body in the stream, which then reads as junk ("Connection lost").
+                in.skipBytes(in.readableBytes());
             }
             case 0x36 -> { // sign editor
                 final ByteBuf b = pkt(0x85);
