@@ -99,7 +99,7 @@ public final class Types {
         }
         final byte[] gz = new byte[len];
         in.readBytes(gz);
-        final byte[] raw = gunzip(gz);
+        final byte[] raw = Nbt.colorize(gunzip(gz));
         out.writeShort(raw.length);
         out.writeBytes(raw);
     }

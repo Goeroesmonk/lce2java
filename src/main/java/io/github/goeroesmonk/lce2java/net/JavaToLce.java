@@ -718,7 +718,7 @@ public final class JavaToLce {
                 b.writeByte(slots);
                 b.writeBoolean(useTitle);
                 if (type == 11) b.writeInt(this.entities.lce(eid));
-                if (useTitle) Types.writeLce(b, title); // 1.7 window titles are plain text
+                if (useTitle) Types.writeLce(b, Nbt.strip(title)); // LCE shows window titles as plain text
                 out.add(b);
             }
             case 0x2E -> {
