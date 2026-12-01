@@ -149,7 +149,12 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
 
     @Override
     public void exceptionCaught(final ChannelHandlerContext ctx, final Throwable cause) {
-        Logger.LOGGER.error("lce2java: LCE connection error", cause);
+        if (cause instanceof java.io.IOException) {
+            // connection reset / broken pipe: the client quit or crashed without disconnecting, nothing to report
+            Logger.LOGGER.info("lce2java: " + (this.lceName == null ? "LCE client" : this.lceName) + " disconnected: " + cause.getMessage());
+        } else {
+            Logger.LOGGER.error("lce2java: LCE connection error", cause);
+        }
         ctx.close();
     }
 
