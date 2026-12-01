@@ -35,6 +35,7 @@ public final class EntityMap {
             id = 1 + Math.floorMod(javaId, MAX);
             final Integer old = this.toJava.remove(id);
             if (old != null) this.toLce.remove(old);
+            this.paintings.remove(id);
         }
         this.toLce.put(javaId, id);
         this.toJava.put(id, javaId);
@@ -66,6 +67,7 @@ public final class EntityMap {
             this.toJava.remove(id);
             this.rotations.remove(id);
             this.positions.remove(id);
+            this.paintings.remove(id);
             this.free.add(id);
         }
     }
@@ -76,10 +78,24 @@ public final class EntityMap {
         this.toJava.clear();
         this.rotations.clear();
         this.positions.clear();
+        this.paintings.clear();
     }
 
     /** LCE id -> Java position {x, y, z} in 1/32 blocks (for moving entities when the world is re-centered). */
     private final Map<Integer, int[]> positions = new HashMap<>();
+    /** Paintings by LCE id: they have block positions instead of moves, so re-centering spawns them again. */
+    private final Map<Integer, Painting> paintings = new HashMap<>();
+
+    record Painting(String title, int x, int y, int z, int dir) {
+    }
+
+    public void setPainting(final int lceId, final Painting p) {
+        this.paintings.put(lceId, p);
+    }
+
+    public Map<Integer, Painting> paintings() {
+        return this.paintings;
+    }
 
     public void setPos(final int lceId, final int x, final int y, final int z) {
         this.positions.put(lceId, new int[]{x, y, z});

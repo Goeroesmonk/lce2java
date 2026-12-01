@@ -80,6 +80,16 @@ public final class JavaToLce {
             out.add(ChunkWriter.visibility(this.alloc, cx - (this.ox >> 4), cz - (this.oz >> 4), true));
             for (byte[] p : e.getValue()) out.add(patch(p));
         }
+        // paintings: remove and spawn again at the new LCE position
+        final List<Integer> paintings = new ArrayList<>(this.entities.paintings().keySet());
+        for (int start = 0; start < paintings.size(); start += 127) {
+            final int n = Math.min(127, paintings.size() - start);
+            final ByteBuf b = pkt(0x1D);
+            b.writeByte(n);
+            for (int i = start; i < start + n; i++) b.writeInt(paintings.get(i));
+            out.add(b);
+        }
+        for (Map.Entry<Integer, EntityMap.Painting> e : this.entities.paintings().entrySet()) out.add(painting(e.getKey(), e.getValue()));
         for (Map.Entry<Integer, int[]> e : this.entities.positions().entrySet()) {
             final int[] pos = e.getValue();
             final byte[] rot = this.entities.rotation(e.getKey());
@@ -92,6 +102,17 @@ public final class JavaToLce {
             b.writeByte(rot[1]);
             out.add(b);
         }
+    }
+
+    private ByteBuf painting(final int lceId, final EntityMap.Painting p) {
+        final ByteBuf b = pkt(0x19);
+        b.writeInt(lceId);
+        Types.writeLce(b, p.title());
+        b.writeInt(p.x() - this.ox);
+        b.writeInt(p.y());
+        b.writeInt(p.z() - this.oz);
+        b.writeInt(p.dir());
+        return b;
     }
 
     /** Keeps a world packet (Java coordinates) for re-centering and sends it shifted when it is inside the LCE world. */
@@ -318,14 +339,10 @@ public final class JavaToLce {
                 out.add(b);
             }
             case 0x10 -> { // painting
-                final ByteBuf b = pkt(0x19);
-                b.writeInt(this.entities.lce(Types.readVarInt(in)));
-                Types.writeLce(b, Types.readJava(in));
-                b.writeInt(in.readInt() - this.ox);
-                b.writeInt(in.readInt());
-                b.writeInt(in.readInt() - this.oz);
-                b.writeInt(in.readInt());
-                out.add(b);
+                final int eid = this.entities.lce(Types.readVarInt(in));
+                final EntityMap.Painting p = new EntityMap.Painting(Types.readJava(in), in.readInt(), in.readInt(), in.readInt(), in.readInt());
+                this.entities.setPainting(eid, p);
+                out.add(painting(eid, p));
             }
             case 0x11 -> { // xp orb
                 final int eid = this.entities.lce(Types.readVarInt(in));
@@ -826,6 +843,22 @@ public final class JavaToLce {
         out.add(b);
     }
 
+    /** Java 1.7 attribute modifier UUIDs -> LCE eMODIFIER_ID. */
+    private static final Map<java.util.UUID, Integer> MODIFIERS = Map.ofEntries(
+            Map.entry(java.util.UUID.fromString("CB3F55D3-645C-4F38-A497-9C13A33DB5CF"), 1),  // item base damage
+            Map.entry(java.util.UUID.fromString("E199AD21-BA8A-4C53-8D13-6182D5C69D3A"), 2),  // mob fleeing
+            Map.entry(java.util.UUID.fromString("662A6B8D-DA3E-4C1C-8813-96EA6097278D"), 3),  // sprinting
+            Map.entry(java.util.UUID.fromString("020E0DFB-87AE-4653-9556-831010E291A0"), 4),  // enderman attack speed
+            Map.entry(java.util.UUID.fromString("49455A49-7EC5-45BA-B886-3B90B23A1718"), 5),  // zombie pigman attack speed
+            Map.entry(java.util.UUID.fromString("5CD17E52-A79A-43D3-A529-90FDE04B181E"), 6),  // witch drinking
+            Map.entry(java.util.UUID.fromString("B9766B59-9566-4402-BC1F-2EE2A276D836"), 7),  // baby zombie speed
+            Map.entry(java.util.UUID.fromString("648D7064-6A60-4F59-8ABE-C2C23A6DD7A9"), 8),  // strength
+            Map.entry(java.util.UUID.fromString("5D6F0BA2-1186-46AC-B896-C61C5CEE99CC"), 9),  // health boost
+            Map.entry(java.util.UUID.fromString("91AEAA56-376B-4498-935B-2F7F68070635"), 10), // speed
+            Map.entry(java.util.UUID.fromString("7107DE5E-7CE8-4030-940E-514C1F160890"), 11), // slowness
+            Map.entry(java.util.UUID.fromString("22653B89-116E-49DC-9B6B-9971489B5BE5"), 12)  // weakness
+    );
+
     private void attributes(final ByteBuf in, final List<ByteBuf> out) {
         final int eid = this.entities.lce(in.readInt());
         final int count = in.readInt();
@@ -836,12 +869,29 @@ public final class JavaToLce {
                 final String key = Types.readJava(in);
                 final double base = in.readDouble();
                 final int mods = in.readShort();
-                in.skipBytes(mods * (16 + 8 + 1));
+                final long[] uuids = new long[mods * 2];
+                final double[] amounts = new double[mods];
+                final byte[] ops = new byte[mods];
+                for (int m = 0; m < mods; m++) {
+                    uuids[m * 2] = in.readLong();
+                    uuids[m * 2 + 1] = in.readLong();
+                    amounts[m] = in.readDouble();
+                    ops[m] = in.readByte();
+                }
                 final Integer attr = ATTRIBUTES.get(key);
                 if (attr == null) continue;
                 body.writeShort(attr);
                 body.writeDouble(base);
-                body.writeShort(0); // modifiers have LCE-only ids: left out
+                body.writeShort(mods);
+                final java.util.Set<Integer> used = new java.util.HashSet<>();
+                for (int m = 0; m < mods; m++) {
+                    // LCE modifiers have fixed ids instead of UUIDs. Unknown ones are "anonymous" (0), which may repeat.
+                    int lceId = MODIFIERS.getOrDefault(new java.util.UUID(uuids[m * 2], uuids[m * 2 + 1]), 0);
+                    if (lceId != 0 && !used.add(lceId)) lceId = 0;
+                    body.writeInt(lceId);
+                    body.writeDouble(amounts[m]);
+                    body.writeByte(ops[m]);
+                }
                 written++;
             }
             if (written > 0) {

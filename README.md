@@ -37,7 +37,7 @@ plays near its own 0,0.
 
 - When you join, the LCE world is centered on your Java position, so far-away spawns work.
 - When you get near the LCE edge (about 150 chunks out), the plugin **re-centers**. It hides the loaded chunks, sends them
-  again (from a cache) at their new LCE coordinates, moves all entities along and teleports you to the same spot in the new
+  again (from a cache) at their new LCE coordinates, moves all entities along (paintings are removed and spawned again) and teleports you to the same spot in the new
   frame. You see a short hitch, and then you can keep walking.
 - Every coordinate going in either direction is translated: blocks, entities, sounds, signs, tile entities (including
   their NBT), digging, placing, etc.
@@ -78,6 +78,8 @@ Java 1.7.10 is the Java version closest to LCE's 1.6.4-based protocol (same bloc
   - NBT gzip ↔ raw, strings UTF-8 ↔ UTF-16, chat JSON → § text, sound names → LCE sound ids
   - blocks / items that LCE doesn't have (1.7 woods, packed ice, double plants, …) → the closest LCE block
   - kicks: the reason is shown in chat before the LCE "kicked" screen
+  - attribute modifiers (sprint, Speed / Slowness / Strength / Weakness / Health Boost potions): Java modifier UUIDs →
+    LCE's fixed modifier ids (unknown ones are sent as anonymous modifiers, so the value still counts)
 
 This project contains no Minecraft source code.
 
@@ -86,8 +88,6 @@ This project contains no Minecraft source code.
 - Crafting with a non-empty crafting grid or an item on your cursor can go wrong (the grid should be empty, which it
   always is in the LCE menu).
 - Skins: everyone shows the default skin. Tab list / player list is empty. Particles are not shown.
-- Attribute modifiers (sprint speed, potions) are not sent, only base values.
-- Paintings are not moved when the world re-centers (they appear in the wrong place until they reload).
 - Not tested live yet. Turn on `debug` and open an issue with the log if something breaks.
 
 ## License
