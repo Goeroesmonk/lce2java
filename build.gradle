@@ -14,17 +14,8 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
+    options.compilerArgs += ["-Xlint:deprecation", "-Xlint:removal"]
     options.release = project.java_version as int
-}
-
-repositories {
-    mavenCentral()
-    maven { url = "https://repo.viaversion.com" }
-    maven { url = "https://maven.lenni0451.net/everything" }
-    maven { url = "https://libraries.minecraft.net" }
-    maven { url = "https://repo.opencollab.dev/maven-snapshots" }
-    maven { url = "https://repo.opencollab.dev/maven-releases" }
-    maven { url = "https://jitpack.io" }
 }
 
 // ViaProxy is provided at runtime. We compile against the official release jar
@@ -39,7 +30,7 @@ tasks.register("downloadViaProxy") {
         def f = out.get().asFile
         if (!f.exists()) {
             f.parentFile.mkdirs()
-            new URL("https://github.com/ViaVersion/ViaProxy/releases/download/v${ver}/ViaProxy-${ver}.jar").withInputStream { i -> f.withOutputStream { it << i } }
+            URI.create("https://github.com/ViaVersion/ViaProxy/releases/download/v${ver}/ViaProxy-${ver}.jar").toURL().withInputStream { i -> f.withOutputStream { it << i } }
         }
     }
 }
