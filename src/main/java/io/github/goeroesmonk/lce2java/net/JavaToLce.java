@@ -344,7 +344,6 @@ public final class JavaToLce {
                 this.pendingSendSet.clear();
                 this.pendingHide.clear(); // the respawn unloads the whole LCE level anyway
                 this.havePos = false;
-                this.session.selfSkin();
                 final ByteBuf b = pkt(0x09);
                 b.writeByte(dim);
                 b.writeByte(gm);
