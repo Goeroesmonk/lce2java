@@ -27,6 +27,8 @@ no Java account. Your Java name is your LCE name with only `A-Z a-z 0-9 _` kept 
 | `max-players` | `8` | Max players shown to LCE clients. |
 | `world-size` | `320` | World width in chunks the LCE client is told (320 = largest LCE world). |
 | `trust-players` | `true` | Tell LCE clients they may build / mine / use doors and containers (the Java server still decides). |
+| `skins` | `true` | Show Java players' skins on LCE clients. |
+| `skin-lookup` | `true` | If the server sends no skin (offline mode), look the player name up at Mojang. |
 | `debug` | `false` | Log every packet. |
 
 ## Endless worlds (beyond the LCE world size)
@@ -79,6 +81,9 @@ Java 1.7.10 is the Java version closest to LCE's 1.6.4-based protocol (same bloc
   - NBT gzip ↔ raw, strings UTF-8 ↔ UTF-16, chat JSON → § text, sound names → LCE sound ids
   - blocks / items that LCE doesn't have (1.7 woods, packed ice, double plants, …) → the closest LCE block
   - kicks: the reason is shown in chat before the LCE "kicked" screen
+  - skins: every Java skin gets an LCE "UGC" skin id; the LCE client asks for `ugcskinXXXXXXXX.png` and the plugin
+    answers with the skin from textures.minecraft.net, cut down to 64x32. On offline-mode servers the skin is looked up
+    by player name at Mojang (`skin-lookup`)
   - attribute modifiers (sprint, Speed / Slowness / Strength / Weakness / Health Boost potions): Java modifier UUIDs →
     LCE's fixed modifier ids (unknown ones are sent as anonymous modifiers, so the value still counts)
 
@@ -88,7 +93,9 @@ This project contains no Minecraft source code.
 
 - Crafting with a non-empty crafting grid or an item on your cursor can go wrong (the grid should be empty, which it
   always is in the LCE menu).
-- Skins: everyone shows the default skin. Tab list / player list is empty. Particles are not shown.
+- Skins: Java skins are shown in the old 64x32 layout (no second layer on arms, legs and body; slim arms look
+  4 pixels wide). Java players can't see LCE players' skins (Java needs Mojang-signed skins).
+- Tab list / player list is empty. Particles are not shown.
 - Not tested live yet. Turn on `debug` and open an issue with the log if something breaks.
 
 ## License

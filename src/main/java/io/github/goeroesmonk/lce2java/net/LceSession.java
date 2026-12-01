@@ -515,6 +515,19 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 this.state = State.CLOSED;
                 return null;
             }
+            case 0x9A, 0xA0 -> { // texture (and geometry): a request (no data) for one of our Java skins
+                final String name = Types.readJavaUtf(in);
+                final int skinId = id == 0xA0 ? in.readInt() : 0;
+                final int n = in.readShort();
+                if (n > 0) in.skipBytes(n);
+                if (id == 0xA0) {
+                    in.readInt();
+                    final int boxes = in.readShort();
+                    if (boxes > 0) in.skipBytes(boxes * (2 + 8 * 4));
+                }
+                if (n <= 0) sendSkin(id, name, skinId);
+                return null;
+            }
             case 0x96 -> { // craft item (recipe menu): recipe index -> Java grid clicks
                 in.skipBytes(2);
                 final int recipe = in.readInt();
@@ -563,25 +576,11 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             case 0x97 -> in.skipBytes(8);
             case 0x98 -> in.skipBytes(4);
             case 0x99 -> in.skipBytes(5);
-            case 0x9A -> { // texture
-                Types.skipJavaUtf(in);
-                final int n = in.readShort();
-                if (n > 0) in.skipBytes(n);
-            }
             case 0x9D -> { // texture change
                 in.skipBytes(4 + 1);
                 Types.skipJavaUtf(in);
             }
             case 0x9F -> in.skipBytes(1);
-            case 0xA0 -> { // texture and geometry
-                Types.skipJavaUtf(in);
-                in.readInt();
-                final int n = in.readShort();
-                if (n > 0) in.skipBytes(n);
-                in.readInt();
-                final int boxes = in.readShort();
-                if (boxes > 0) in.skipBytes(boxes * (2 + 8 * 4));
-            }
             case 0xA1 -> {
                 in.skipBytes(4 + 4);
                 Types.skipJavaUtf(in);
@@ -734,6 +733,42 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         b.writeByte(action);
         b.writeInt(0);
         return b;
+    }
+
+    boolean skinsOn() {
+        return this.config.skins();
+    }
+
+    private void sendSkin(final int packetId, final String name, final int skinId) {
+        final var png = Skins.png(name);
+        if (png == null) return; // not one of ours
+        png.thenAccept(bytes -> this.ctx.executor().execute(() -> {
+            final ByteBuf b = this.ctx.alloc().buffer();
+            b.writeByte(packetId);
+            Types.writeJavaUtf(b, name);
+            if (packetId == 0xA0) b.writeInt(skinId);
+            b.writeShort(bytes.length);
+            b.writeBytes(bytes);
+            if (packetId == 0xA0) {
+                b.writeInt(0);   // anim override
+                b.writeShort(0); // no extra boxes
+            }
+            writeLce(b);
+            this.ctx.flush();
+        }));
+    }
+
+    /** No skin from the server (offline mode): find one by name at Mojang and change the skin once we have it. */
+    void lookUpSkin(final int lceId, final int javaId, final String name) {
+        if (!this.config.skinLookup()) return;
+        Skins.urlForName(name).thenAccept(url -> {
+            if (url == null) return;
+            this.ctx.executor().execute(() -> {
+                if (this.entities.java(lceId) != javaId) return; // gone meanwhile
+                writeLce(this.toLce.textureChange(lceId, Skins.textureName(url)));
+                this.ctx.flush();
+            });
+        });
     }
 
     /** Answers a rejected transaction of our own crafting clicks (the server waits for this before accepting more). */

@@ -22,6 +22,8 @@ public final class LceConfig {
             {"world-size", "320", "Width of the world in chunks the LCE client is told (320 = large world, the maximum).\n"
                     + "LCE clients can't go further than half of it from 0,0 (2560 blocks for 320)."},
             {"trust-players", "true", "Tell LCE clients they may build, mine, use doors and containers (the Java server decides anyway)."},
+            {"skins", "true", "Show Java players' skins to LCE clients (downloaded from textures.minecraft.net, converted to 64x32)."},
+            {"skin-lookup", "true", "When the server sends no skin (offline mode), look the player name up at Mojang to find one."},
             {"debug", "false", "Log every packet."},
     };
 
@@ -80,6 +82,14 @@ public final class LceConfig {
 
     public boolean trustPlayers() {
         return Boolean.parseBoolean(v.get("trust-players"));
+    }
+
+    public boolean skins() {
+        return Boolean.parseBoolean(v.get("skins"));
+    }
+
+    public boolean skinLookup() {
+        return skins() && Boolean.parseBoolean(v.get("skin-lookup"));
     }
 
     public boolean debug() {

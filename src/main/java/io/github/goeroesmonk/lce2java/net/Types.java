@@ -39,6 +39,17 @@ public final class Types {
     }
 
     /** DataInput.readUTF style string (u16 byte length + UTF-8), used by LCE texture packets. */
+    /** Java DataOutput.writeUTF (ASCII only here). */
+    public static void writeJavaUtf(final ByteBuf out, final String s) {
+        final byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        out.writeShort(b.length);
+        out.writeBytes(b);
+    }
+
+    public static String readJavaUtf(final ByteBuf in) {
+        return in.readCharSequence(in.readUnsignedShort(), java.nio.charset.StandardCharsets.UTF_8).toString();
+    }
+
     public static void skipJavaUtf(final ByteBuf in) {
         in.skipBytes(in.readUnsignedShort());
     }

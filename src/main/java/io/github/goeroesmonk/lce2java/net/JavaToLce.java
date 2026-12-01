@@ -774,11 +774,13 @@ public final class JavaToLce {
         final String uuid = Types.readJava(in);
         String name = Types.readJava(in);
         final int props = Types.readVarInt(in);
+        String skinUrl = null;
         for (int i = 0; i < props; i++) {
-            Types.readJava(in);
-            Types.readJava(in);
-            Types.readJava(in);
+            final String key = Types.readJava(in), value = Types.readJava(in);
+            Types.readJava(in); // signature
+            if (key.equals("textures")) skinUrl = Skins.urlFromProperty(value);
         }
+        final String skin = this.session.skinsOn() && skinUrl != null ? Skins.textureName(skinUrl) : null;
         final int x = in.readInt(), y = in.readInt(), z = in.readInt();
         final byte yaw = in.readByte(), pitch = in.readByte();
         final short item = in.readShort();
@@ -798,12 +800,22 @@ public final class JavaToLce {
         b.writeLong(xuid);
         b.writeLong(xuid);
         b.writeByte(0);            // player index
-        b.writeInt(0);             // skin (default)
+        b.writeInt(skin != null ? Skins.skinId(skin) : 0); // UGC skin: the client asks us for the PNG
         b.writeInt(0);             // cape
         b.writeInt(0);             // privileges
         Types.metadataJavaToLce(in, b);
         this.entities.rotate(eid, yaw, pitch);
         out.add(b);
+        if (skin == null) this.session.lookUpSkin(eid, javaId, name);
+    }
+
+    /** Changes the skin of a player that is already spawned (LCE TextureChangePacket). */
+    ByteBuf textureChange(final int lceId, final String textureName) {
+        final ByteBuf b = pkt(0x9D);
+        b.writeInt(lceId);
+        b.writeByte(0); // skin
+        Types.writeJavaUtf(b, textureName);
+        return b;
     }
 
     private void spawnObject(final ByteBuf in, final List<ByteBuf> out) {
