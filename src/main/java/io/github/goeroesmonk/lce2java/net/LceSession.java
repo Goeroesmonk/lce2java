@@ -333,6 +333,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 final List<String> strings = new ArrayList<>();
                 for (int i = 0; i < ((counts >> 4) & 0xF); i++) strings.add(Types.readLce(in));
                 in.skipBytes((counts & 0xF) * 4);
+                if (this.config.debug()) Logger.LOGGER.info("[lce2java] chat from client: type " + type + ", " + strings);
                 if (type != 0 || strings.isEmpty()) return null;
                 String text = strings.get(0);
                 final String cmd = text.trim().toLowerCase(Locale.ROOT);
@@ -686,7 +687,13 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     /** Length-prefixes a Java packet (VarInt id + data) and writes it. */
     private void writeJava(final ByteBuf packet, final boolean flush) {
         try {
-            if (this.java == null || !this.java.isActive()) return;
+            if (this.java == null || !this.java.isActive()) {
+                if (this.config.debug()) Logger.LOGGER.info("[lce2java] dropped a packet for the server: not connected");
+                return;
+            }
+            if (this.config.debug() && packet.getByte(packet.readerIndex()) == 0x01) {
+                Logger.LOGGER.info("[lce2java] -> Java chat " + ByteBufUtil.hexDump(packet));
+            }
             final ByteBuf framed = this.java.alloc().buffer(packet.readableBytes() + 5);
             Types.writeVarInt(framed, packet.readableBytes());
             framed.writeBytes(packet);
@@ -849,6 +856,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             final int lceEid = this.entities.self(eid);
             sendLogin(lceEid, gameMode, dimension, difficulty, maxPlayers, levelType);
             this.state = State.PLAY;
+            sendClientInfo();
             Logger.LOGGER.info("lce2java: " + this.lceName + " joined (entity " + eid + ", game mode " + (gameMode & 7) + ", dimension " + dimension + ")");
             return;
         }
@@ -861,6 +869,24 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             throw e;
         }
         for (ByteBuf b : out) writeLce(b);
+    }
+
+    /** What a Java client sends right after joining: its settings and brand (some servers ignore chat from clients that don't). */
+    private void sendClientInfo() {
+        final ByteBuf settings = java(0x15);
+        Types.writeJava(settings, "en_US");
+        settings.writeByte(10); // view distance
+        settings.writeByte(0); // chat: enabled
+        settings.writeBoolean(true); // chat colours
+        settings.writeByte(2); // difficulty
+        settings.writeBoolean(true); // cape
+        writeJava(settings, false);
+        final ByteBuf brand = java(0x17);
+        Types.writeJava(brand, "MC|Brand");
+        final byte[] vanilla = "vanilla".getBytes(io.netty.util.CharsetUtil.UTF_8);
+        brand.writeShort(vanilla.length);
+        brand.writeBytes(vanilla);
+        writeJava(brand, true);
     }
 
     private final class JavaHandler extends ChannelInboundHandlerAdapter {
