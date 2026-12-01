@@ -58,7 +58,11 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     final Crafting crafting = new Crafting();
     /** Crafting clicks waiting for the next client ticks: one batch is sent right before each client movement packet. */
     private final ArrayDeque<List<ByteBuf>> craftTicks = new ArrayDeque<>();
-    private boolean sneaking, sprinting;
+    /** Sprint / sneak as the LCE client has it, and as the Java server (and its anticheat) last heard it. */
+    private boolean clientSprint, clientSneak, serverSprint, serverSneak;
+    /** A sprint / sneak action was already sent to Java in the current client tick. */
+    private boolean sprintActed, sneakActed;
+    private int craftWait;
 
     /** Our Java position (eyes y) and rotation, for re-centering the LCE world. */
     private double px, py, pz;
@@ -427,8 +431,18 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 if (action == 8) action = 6;      // RIDING_JUMP -> horse jump
                 else if (action == 9) action = 7; // OPEN_INVENTORY -> open horse inventory
                 else if (action > 7) return null;
-                if (action == 1 || action == 2) this.sneaking = action == 1;
-                if (action == 4 || action == 5) this.sprinting = action == 4;
+                if (action == 1 || action == 2) { // sneak: drop it if the server already has this state (we paused it)
+                    this.clientSneak = action == 1;
+                    if (this.serverSneak == this.clientSneak) return null;
+                    this.serverSneak = this.clientSneak;
+                    this.sneakActed = true;
+                }
+                if (action == 4 || action == 5) {
+                    this.clientSprint = action == 4;
+                    if (this.serverSprint == this.clientSprint) return null;
+                    this.serverSprint = this.clientSprint;
+                    this.sprintActed = true;
+                }
                 final ByteBuf b = java(0x0B);
                 b.writeInt(this.entities.selfJava);
                 b.writeByte(action);
@@ -513,11 +527,6 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                     this.craftTicks.add(new ArrayList<>(List.of(this.crafting.resync(this::java))));
                     return null;
                 }
-                // Anticheats (Grim MultiActionsC) don't allow clicks while sprinting / sneaking: stop for the craft
-                if (this.sprinting) clicks.add(0, playerAction(5));
-                if (this.sneaking) clicks.add(0, playerAction(2));
-                if (this.sneaking) result.add(playerAction(1));
-                if (this.sprinting) result.add(playerAction(4));
                 this.craftTicks.add(clicks);
                 this.craftTicks.add(result);
                 return null;
@@ -679,12 +688,44 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     }
 
     /**
-     * Sends the next batch of crafting clicks. Called right before a client movement packet is forwarded, so the clicks
-     * are inside a client tick like a real client's (anticheats check that order, e.g. Grim Post / PacketOrderA).
+     * Runs once per client tick, right before the client's movement packet is forwarded, so everything we add is inside
+     * a client tick like a real client's packets (Grim Post / PacketOrderA check that order).
+     * <p>
+     * Sends the next batch of crafting clicks. Clicks while sprinting or sneaking are flagged (Grim MultiActionsC), so
+     * we first wait up to a second for the client to stop by itself, then pause sprint / sneak ourselves and switch it
+     * back on after the craft. Only one sprint / sneak change goes out per tick: two in one tick are flagged too
+     * (Grim BadPacketsX, PacketOrderH).
      */
     private void sendCraftBatch() {
-        final List<ByteBuf> batch = this.craftTicks.poll();
-        if (batch != null) for (ByteBuf b : batch) writeJava(b, false);
+        final boolean acted = this.sprintActed || this.sneakActed;
+        this.sprintActed = this.sneakActed = false;
+        if (this.craftTicks.isEmpty()) {
+            this.craftWait = 0;
+            if (acted) return;
+            if (this.serverSprint != this.clientSprint) { // restore what we paused
+                this.serverSprint = this.clientSprint;
+                writeJava(playerAction(this.serverSprint ? 4 : 5), false);
+            } else if (this.serverSneak != this.clientSneak) {
+                this.serverSneak = this.clientSneak;
+                writeJava(playerAction(this.serverSneak ? 1 : 2), false);
+            }
+            return;
+        }
+        if (this.serverSprint || this.serverSneak) {
+            final boolean paused = this.serverSprint != this.clientSprint || this.serverSneak != this.clientSneak;
+            if (!paused && this.craftWait++ < 20) return; // give the client a second to stop by itself
+            if (acted) return;
+            if (this.serverSprint) {
+                this.serverSprint = false;
+                writeJava(playerAction(5), false);
+            } else {
+                this.serverSneak = false;
+                writeJava(playerAction(2), false);
+            }
+            return;
+        }
+        this.craftWait = 0;
+        for (ByteBuf b : this.craftTicks.poll()) writeJava(b, false);
     }
 
     private ByteBuf playerAction(final int action) {

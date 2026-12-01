@@ -55,8 +55,9 @@ crafting. If you're missing an ingredient, or the recipe needs a crafting table,
 inventory is refreshed. Fireworks can't be crafted from the menu.
 
 The clicks are sent the way a real client would send them, so anticheats like Grim don't flag them: they go out right
-before your next movement packets (spread over two ticks: grid clicks first, the result shift-click one tick later), and
-sprinting / sneaking is briefly turned off during the craft.
+before your next movement packets (spread over two ticks: grid clicks first, the result shift-click one tick later).
+Clicking while sprinting or sneaking isn't allowed, so the plugin waits up to a second for you to stop. If you don't, it
+pauses sprint / sneak itself (one change per tick, which is what Grim allows) and turns it back on after the craft.
 
 ## How it works
 
