@@ -15,6 +15,7 @@ import net.raphimc.viaproxy.util.logging.Logger;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -53,7 +54,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
 
     private final EntityMap entities = new EntityMap();
     private JavaToLce toLce;
-    private boolean craftWarned;
+    final Crafting crafting = new Crafting();
 
     /** Our Java position (eyes y) and rotation, for re-centering the LCE world. */
     private double px, py, pz;
@@ -312,6 +313,11 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 in.skipBytes((counts & 0xF) * 4);
                 if (type != 0 || strings.isEmpty()) return null;
                 String text = strings.get(0);
+                final String cmd = text.trim().toLowerCase(Locale.ROOT);
+                if (cmd.equals("/cords") || cmd.equals("/coords")) {
+                    tellCoords();
+                    return null;
+                }
                 if (text.length() > 100) text = text.substring(0, 100);
                 final ByteBuf b = java(0x01);
                 Types.writeJava(b, text);
@@ -427,7 +433,9 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             }
             case 0x65 -> {
                 final ByteBuf b = java(0x0D);
-                b.writeByte(in.readByte());
+                final int window = in.readByte();
+                if (window != 0) this.crafting.closeWindow();
+                b.writeByte(window);
                 return b;
             }
             case 0x66 -> { // container click
@@ -484,13 +492,18 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 this.state = State.CLOSED;
                 return null;
             }
-            case 0x96 -> { // craft item (recipe menu)
-                in.skipBytes(2 + 4);
-                if (!this.craftWarned) {
-                    this.craftWarned = true;
-                    writeLce(this.toLce.chat("§cThe LCE crafting menu doesn't work on Java servers (lce2java)."));
+            case 0x96 -> { // craft item (recipe menu): recipe index -> Java grid clicks
+                in.skipBytes(2);
+                final int recipe = in.readInt();
+                final List<ByteBuf> clicks = new ArrayList<>();
+                final String error = this.crafting.craft(recipe, this::java, clicks);
+                if (error != null) {
+                    writeLce(this.toLce.chat("§c" + error));
                     this.ctx.flush();
+                    // the LCE client already took the items locally: get the real inventory back from the server
+                    clicks.add(this.crafting.resync(this::java));
                 }
+                for (int i = 0; i < clicks.size(); i++) writeJava(clicks.get(i), i == clicks.size() - 1);
                 return null;
             }
             default -> {
@@ -647,6 +660,30 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         } finally {
             packet.release();
         }
+    }
+
+    /** Answers a rejected transaction of our own crafting clicks (the server waits for this before accepting more). */
+    void confirmTransaction(final int window, final short action) {
+        final ByteBuf b = java(0x0F);
+        b.writeByte(window);
+        b.writeShort(action);
+        b.writeBoolean(true);
+        writeJava(b, true);
+    }
+
+    /** /cords: real Java coordinates (the LCE screen shows coordinates relative to the re-centered world). */
+    private void tellCoords() {
+        final double feet = this.py - 1.62;
+        final String dim = switch (this.toLce.dimension) {
+            case -1 -> "Nether";
+            case 1 -> "End";
+            default -> "Overworld";
+        };
+        writeLce(this.toLce.chat(String.format(Locale.ROOT, "§eJava coordinates: §fX %.1f  Y %.1f  Z %.1f §7(%s)",
+                this.px, feet, this.pz, dim)));
+        writeLce(this.toLce.chat(String.format(Locale.ROOT, "§7LCE screen: X %.1f  Z %.1f (offset %d, %d)",
+                this.px - this.toLce.ox, this.pz - this.toLce.oz, this.toLce.ox, this.toLce.oz)));
+        this.ctx.flush();
     }
 
     void toJavaKeepAlive(final int value) {

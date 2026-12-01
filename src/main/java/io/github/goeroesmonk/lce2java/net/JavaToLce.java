@@ -608,6 +608,7 @@ public final class JavaToLce {
                 final int slots = in.readUnsignedByte();
                 final boolean useTitle = in.readBoolean();
                 final int eid = type == 11 ? in.readInt() : 0;
+                this.session.crafting.openWindow(window, type);
                 final ByteBuf b = pkt(0x64);
                 b.writeByte(window);
                 b.writeByte(type);
@@ -617,11 +618,16 @@ public final class JavaToLce {
                 if (useTitle) Types.writeLce(b, title); // 1.7 window titles are plain text
                 out.add(b);
             }
-            case 0x2E -> copy(in, out, 0x65, "b");
+            case 0x2E -> {
+                this.session.crafting.closeWindow();
+                copy(in, out, 0x65, "b");
+            }
             case 0x2F -> {
                 final ByteBuf b = pkt(0x67);
-                b.writeByte(in.readByte());
-                b.writeShort(in.readShort());
+                final int window = in.readByte(), slot = in.readShort();
+                b.writeByte(window);
+                b.writeShort(slot);
+                this.session.crafting.setSlot(window, slot, in);
                 Types.itemJavaToLce(in, b);
                 out.add(b);
             }
@@ -630,11 +636,21 @@ public final class JavaToLce {
                 b.writeByte(in.readByte());
                 final int count = in.readShort();
                 b.writeShort(count);
+                this.session.crafting.windowItems(b.getByte(b.writerIndex() - 3), count, in);
                 for (int i = 0; i < count; i++) Types.itemJavaToLce(in, b);
                 out.add(b);
             }
             case 0x31 -> copy(in, out, 0x69, "bss");
-            case 0x32 -> copy(in, out, 0x6A, "bsb");
+            case 0x32 -> {
+                final int window = in.getByte(in.readerIndex());
+                final short action = in.getShort(in.readerIndex() + 1);
+                if (this.session.crafting.ownsAction(action)) { // our crafting clicks: answer rejects ourselves
+                    in.skipBytes(3);
+                    if (!in.readBoolean()) this.session.confirmTransaction(window, action);
+                } else {
+                    copy(in, out, 0x6A, "bsb");
+                }
+            }
             case 0x33 -> { // sign (+ verified / censored)
                 final ByteBuf b = pkt(0x82);
                 b.writeInt(in.readInt() - this.ox);

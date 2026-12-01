@@ -43,7 +43,16 @@ plays near its own 0,0.
   their NBT), digging, placing, etc.
 - The Nether (40 chunks wide on LCE) and the End (18 chunks) re-center more often for the same reason.
 
-The coordinates the LCE client shows are relative to the current center, not real Java coordinates.
+The coordinates the LCE client shows are relative to the current center, not real Java coordinates. Type **`/cords`**
+(or `/coords`) in chat to see your real Java coordinates.
+
+## Crafting
+
+The LCE crafting menu only sends a recipe number. The plugin has LCE's recipe list (`recipes.txt`, generated from LCE's
+`Recipes.cpp` in the same order), looks up the pattern, moves the ingredients from your inventory into the Java crafting
+grid (2x2 in your inventory, 3x3 at a crafting table) and shift-clicks the result. So the Java server does the actual
+crafting. If you're missing an ingredient, or the recipe needs a crafting table, you get a chat message and your
+inventory is refreshed. Fireworks can't be crafted from the menu.
 
 ## How it works
 
@@ -70,8 +79,8 @@ This project contains no Minecraft source code.
 
 ## Known issues
 
-- **Crafting:** the LCE crafting menu sends recipe indexes (`CraftItemPacket`), and Java servers only know grid clicks, so
-  crafting doesn't work yet.
+- Crafting with a non-empty crafting grid or an item on your cursor can go wrong (the grid should be empty, which it
+  always is in the LCE menu).
 - Skins: everyone shows the default skin. Tab list / player list is empty. Particles are not shown.
 - Attribute modifiers (sprint speed, potions) are not sent, only base values.
 - Paintings are not moved when the world re-centers (they appear in the wrong place until they reload).
