@@ -779,14 +779,21 @@ public final class JavaToLce {
                 b.writeInt(in.readInt() - this.ox);
                 b.writeShort(in.readShort());
                 b.writeInt(in.readInt() - this.oz);
-                b.writeByte(in.readUnsignedByte());
+                final int action = in.readUnsignedByte();
+                b.writeByte(action);
                 final short len = in.readShort();
                 if (len < 0) {
                     b.writeShort(-1);
                 } else {
                     final byte[] gz = new byte[len];
                     in.readBytes(gz);
-                    final byte[] raw = Nbt.shiftXZ(Types.gunzip(gz), -this.ox, -this.oz);
+                    final byte[] nbt = Types.gunzip(gz);
+                    // skulls: only the flat fields LCE knows (Java's nested SkullOwner data crashes the client)
+                    final byte[] raw = action == 4 ? Nbt.skull(nbt, -this.ox, -this.oz) : Nbt.shiftXZ(nbt, -this.ox, -this.oz);
+                    if (raw == null || raw.length > Short.MAX_VALUE) {
+                        b.release();
+                        return;
+                    }
                     b.writeShort(raw.length);
                     b.writeBytes(raw);
                 }
