@@ -50,8 +50,13 @@ public final class JavaToLce {
         return ((long) cx << 32) | (cz & 0xFFFFFFFFL);
     }
 
+    /**
+     * Half the LCE world width in chunks for the current dimension. The client clamps the world to 320 chunks
+     * (LevelData), the Nether is that / hell scale (the client forces scale 8 for 320 wide worlds: 40 chunks). The End
+     * has no size of its own on the client (TheEndDimension doesn't override getXZSize), so it is as big as the overworld.
+     */
     private int limitChunks() {
-        return this.dimension == -1 ? Math.max(this.chunkLimit / 8, 4) : this.dimension == 1 ? 9 : this.chunkLimit;
+        return this.dimension == -1 ? Math.max(this.chunkLimit / 8, 4) : this.chunkLimit;
     }
 
     /** Is the player (Java block coordinates) far enough from the LCE origin to re-center? */

@@ -44,7 +44,8 @@ plays near its own 0,0.
   freeze, just chunks further away popping back in over a few seconds.
 - Every coordinate going in either direction is translated: blocks, entities, sounds, signs, tile entities (including
   their NBT), digging, placing, etc.
-- The Nether (40 chunks wide on LCE) and the End (18 chunks) re-center more often for the same reason.
+- The Nether is only 40 chunks wide on LCE (the client forces nether scale 8 on 320-chunk worlds), so it re-centers
+  more often. The End is as big as the overworld on the LCE client.
 
 The coordinates the LCE client shows are relative to the current center, not real Java coordinates. Type **`/cords`**
 (or `/coords`) in chat to see your real Java coordinates.
