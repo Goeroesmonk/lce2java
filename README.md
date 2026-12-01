@@ -54,6 +54,10 @@ grid (2x2 in your inventory, 3x3 at a crafting table) and shift-clicks the resul
 crafting. If you're missing an ingredient, or the recipe needs a crafting table, you get a chat message and your
 inventory is refreshed. Fireworks can't be crafted from the menu.
 
+The clicks are sent the way a real client would send them, so anticheats like Grim don't flag them: they go out right
+before your next movement packets (spread over two ticks: grid clicks first, the result shift-click one tick later), and
+sprinting / sneaking is briefly turned off during the craft.
+
 ## How it works
 
 ViaProxy only accepts Java 1.7+ clients, so the plugin works like this:

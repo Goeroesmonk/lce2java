@@ -105,9 +105,12 @@ final class Crafting {
     /**
      * Builds the Java click packets for one LCE craft. Returns an error text for the player instead when it can't.
      *
+     * The grid clicks go into {@code out}, the result shift-click into {@code nextTick}: it must be sent one client tick
+     * later, because anticheats (Grim PacketOrderA) flag pick-up and shift clicks in the same tick.
+     *
      * @param packet creates a Java packet buffer with the given packet id
      */
-    String craft(final int index, final IntFunction<ByteBuf> packet, final List<ByteBuf> out) {
+    String craft(final int index, final IntFunction<ByteBuf> packet, final List<ByteBuf> out, final List<ByteBuf> nextTick) {
         if (index < 0 || index >= RECIPES.size()) return "Unknown recipe.";
         final Recipe r = RECIPES.get(index);
         if (r.resultId == 401 || r.resultId == 402) return "Fireworks can't be crafted from the LCE menu on Java servers.";
@@ -162,7 +165,7 @@ final class Crafting {
             this.inv[src[k]] = s.count > 1 ? new Stack(s.id, s.count - 1, s.damage, s.nbt) : null;
         }
         // shift-click the result
-        out.add(click(packet, window, 0, 0, 1, new Stack(r.resultId, r.resultCount, r.resultAux, null)));
+        nextTick.add(click(packet, window, 0, 0, 1, new Stack(r.resultId, r.resultCount, r.resultAux, null)));
         return null;
     }
 

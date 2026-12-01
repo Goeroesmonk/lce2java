@@ -13,6 +13,7 @@ import io.netty.channel.socket.nio.NioSocketChannel;
 import net.raphimc.viaproxy.util.logging.Logger;
 
 import java.net.InetSocketAddress;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -55,6 +56,9 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     private final EntityMap entities = new EntityMap();
     private JavaToLce toLce;
     final Crafting crafting = new Crafting();
+    /** Crafting clicks waiting for the next client ticks: one batch is sent right before each client movement packet. */
+    private final ArrayDeque<List<ByteBuf>> craftTicks = new ArrayDeque<>();
+    private boolean sneaking, sprinting;
 
     /** Our Java position (eyes y) and rotation, for re-centering the LCE world. */
     private double px, py, pz;
@@ -146,6 +150,8 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     }
 
     private void release() {
+        for (List<ByteBuf> batch : this.craftTicks) batch.forEach(ByteBuf::release);
+        this.craftTicks.clear();
         if (this.net != null) {
             this.net.release();
             this.net = null;
@@ -230,6 +236,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 final ByteBuf javaPacket = lceToJava(id, in);
                 if (javaPacket != null) {
                     if (this.state == State.PLAY && this.javaPlay) {
+                        if (id >= 0x0A && id <= 0x0D) sendCraftBatch();
                         writeJava(javaPacket, false);
                     } else {
                         javaPacket.release();
@@ -420,6 +427,8 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 if (action == 8) action = 6;      // RIDING_JUMP -> horse jump
                 else if (action == 9) action = 7; // OPEN_INVENTORY -> open horse inventory
                 else if (action > 7) return null;
+                if (action == 1 || action == 2) this.sneaking = action == 1;
+                if (action == 4 || action == 5) this.sprinting = action == 4;
                 final ByteBuf b = java(0x0B);
                 b.writeInt(this.entities.selfJava);
                 b.writeByte(action);
@@ -495,15 +504,22 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             case 0x96 -> { // craft item (recipe menu): recipe index -> Java grid clicks
                 in.skipBytes(2);
                 final int recipe = in.readInt();
-                final List<ByteBuf> clicks = new ArrayList<>();
-                final String error = this.crafting.craft(recipe, this::java, clicks);
+                final List<ByteBuf> clicks = new ArrayList<>(), result = new ArrayList<>();
+                final String error = this.crafting.craft(recipe, this::java, clicks, result);
                 if (error != null) {
                     writeLce(this.toLce.chat("§c" + error));
                     this.ctx.flush();
                     // the LCE client already took the items locally: get the real inventory back from the server
-                    clicks.add(this.crafting.resync(this::java));
+                    this.craftTicks.add(new ArrayList<>(List.of(this.crafting.resync(this::java))));
+                    return null;
                 }
-                for (int i = 0; i < clicks.size(); i++) writeJava(clicks.get(i), i == clicks.size() - 1);
+                // Anticheats (Grim MultiActionsC) don't allow clicks while sprinting / sneaking: stop for the craft
+                if (this.sprinting) clicks.add(0, playerAction(5));
+                if (this.sneaking) clicks.add(0, playerAction(2));
+                if (this.sneaking) result.add(playerAction(1));
+                if (this.sprinting) result.add(playerAction(4));
+                this.craftTicks.add(clicks);
+                this.craftTicks.add(result);
                 return null;
             }
             default -> {
@@ -660,6 +676,23 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         } finally {
             packet.release();
         }
+    }
+
+    /**
+     * Sends the next batch of crafting clicks. Called right before a client movement packet is forwarded, so the clicks
+     * are inside a client tick like a real client's (anticheats check that order, e.g. Grim Post / PacketOrderA).
+     */
+    private void sendCraftBatch() {
+        final List<ByteBuf> batch = this.craftTicks.poll();
+        if (batch != null) for (ByteBuf b : batch) writeJava(b, false);
+    }
+
+    private ByteBuf playerAction(final int action) {
+        final ByteBuf b = java(0x0B);
+        b.writeInt(this.entities.selfJava);
+        b.writeByte(action);
+        b.writeInt(0);
+        return b;
     }
 
     /** Answers a rejected transaction of our own crafting clicks (the server waits for this before accepting more). */
