@@ -33,8 +33,11 @@ public final class EntityMap {
         } else {
             // full: reuse the oldest-looking slot (rare: more than 2047 entities in view)
             id = 1 + Math.floorMod(javaId, MAX);
+            if (id == this.selfLce) id = id % MAX + 1; // never hand out the player's own id
             final Integer old = this.toJava.remove(id);
             if (old != null) this.toLce.remove(old);
+            this.rotations.remove(id);
+            this.positions.remove(id);
             this.paintings.remove(id);
         }
         this.toLce.put(javaId, id);

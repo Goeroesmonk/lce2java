@@ -38,6 +38,9 @@ final class Skins {
     private static final Map<String, CompletableFuture<byte[]>> PNGS = new ConcurrentHashMap<>();
     private static final Map<String, CompletableFuture<String>> BY_NAME = new ConcurrentHashMap<>();
 
+    /** Cached PNGs / name lookups before the cache is emptied. */
+    private static final int MAX_CACHED = 1024;
+
     private Skins() {
     }
 
@@ -58,6 +61,7 @@ final class Skins {
     static CompletableFuture<byte[]> png(final String textureName) {
         final String url = URL_BY_TEXTURE.get(textureName);
         if (url == null) return null;
+        if (PNGS.size() > MAX_CACHED) PNGS.clear(); // keep memory bounded on long-running proxies (re-downloads on demand)
         return PNGS.computeIfAbsent(url, u -> get(u).thenApply(Skins::toLce).whenComplete((r, e) -> {
             if (e != null) {
                 Logger.LOGGER.warn("[lce2java] could not load skin " + u + ": " + e);
@@ -82,7 +86,9 @@ final class Skins {
 
     /** Offline-mode servers send no skins: look the name up at Mojang (cached; null result = no such account). */
     static CompletableFuture<String> urlForName(final String name) {
-        return BY_NAME.computeIfAbsent(name.toLowerCase(Locale.ROOT), n ->
+        if (BY_NAME.size() > MAX_CACHED) BY_NAME.clear();
+        final String key = name.toLowerCase(Locale.ROOT);
+        return BY_NAME.computeIfAbsent(key, n ->
                 get("https://api.mojang.com/users/profiles/minecraft/" + n).thenCompose(body -> {
                     if (body.length == 0) return CompletableFuture.completedFuture(null);
                     final String id = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject().get("id").getAsString();
@@ -95,6 +101,7 @@ final class Skins {
                     });
                 }).exceptionally(e -> {
                     Logger.LOGGER.warn("[lce2java] skin lookup for " + n + " failed: " + e);
+                    CompletableFuture.runAsync(() -> BY_NAME.remove(n)); // don't remember a temporary failure (rate limit, timeout) forever
                     return null;
                 }));
     }
