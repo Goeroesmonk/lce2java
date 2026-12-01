@@ -132,7 +132,9 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         this.net = ctx.alloc().buffer();
         this.stream = ctx.alloc().buffer();
         this.toLce = new JavaToLce(ctx.alloc(), this.entities, this, this.config.worldSize(), this.config.debug());
-        final int smallId = 1 + Math.floorMod(SMALL_IDS.getAndIncrement(), 250);
+        // Ids 0-3 are the local player slots on clients that support split screen: such a client closes the connection
+        // right after joining if it is handed one of them. Real servers hand out 4+ (a fork server gives 6), so do the same.
+        final int smallId = 4 + Math.floorMod(SMALL_IDS.getAndIncrement(), 4);
         ctx.writeAndFlush(ctx.alloc().buffer(1).writeByte(smallId));
         Logger.LOGGER.info("lce2java: LCE client connected from " + ctx.channel().remoteAddress());
         super.channelActive(ctx);
