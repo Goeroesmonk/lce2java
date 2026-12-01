@@ -196,6 +196,9 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             while (this.stream != null && this.stream.isReadable() && this.state != State.CLOSED) {
                 this.stream.markReaderIndex();
                 final int id = this.stream.readUnsignedByte();
+                if (this.config.debug() && id != 0x0A && id != 0x0B && id != 0x0C && id != 0x0D) {
+                    Logger.LOGGER.info("[lce2java] <- LCE 0x" + Integer.toHexString(id));
+                }
                 try {
                     handleLcePacket(id, this.stream);
                 } catch (IndexOutOfBoundsException notComplete) {
@@ -515,7 +518,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 return b;
             }
             case 0xFF -> {
-                in.readInt();
+                Logger.LOGGER.info("lce2java: " + this.lceName + " disconnected by the LCE client (reason " + in.readInt() + ")");
                 if (this.java != null) this.java.close();
                 this.ctx.close();
                 this.state = State.CLOSED;
