@@ -857,6 +857,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             sendLogin(lceEid, gameMode, dimension, difficulty, maxPlayers, levelType);
             this.state = State.PLAY;
             sendClientInfo();
+            selfSkin();
             Logger.LOGGER.info("lce2java: " + this.lceName + " joined (entity " + eid + ", game mode " + (gameMode & 7) + ", dimension " + dimension + ")");
             return;
         }
@@ -869,6 +870,11 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             throw e;
         }
         for (ByteBuf b : out) writeLce(b);
+    }
+
+    /** Shows our own Java skin on the LCE player (third person view); sent again after every respawn. */
+    void selfSkin() {
+        if (this.javaName != null) lookUpSkin(this.entities.selfLce, this.entities.selfJava, this.javaName);
     }
 
     /** What a Java client sends right after joining: its settings and brand (some servers ignore chat from clients that don't). */
