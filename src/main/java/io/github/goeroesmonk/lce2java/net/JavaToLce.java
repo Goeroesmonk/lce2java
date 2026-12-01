@@ -61,11 +61,57 @@ public final class JavaToLce {
         return Math.abs(x - this.ox) > t || Math.abs(z - this.oz) > t;
     }
 
-    /** Moves the LCE origin to (x, z): hides the chunks, sends them again shifted and moves the entities. */
+    // Re-centering is spread over client ticks so it doesn't freeze the client: the chunks right around the player go
+    // out at once, the rest nearest-first a few per tick, and the old copies are hidden after that.
+
+    /** Chunks sent at once on re-centering: this radius around the player. */
+    private static final int RECENTER_NOW_RADIUS = 2;
+    /** Chunks sent per client tick after that, and old chunk positions hidden per tick. */
+    private static final int STREAM_PER_TICK = 6, HIDE_PER_TICK = 24;
+
+    /** Java chunks still to send at their new LCE position (nearest first). */
+    private final java.util.ArrayDeque<Long> pendingSend = new java.util.ArrayDeque<>();
+    private final java.util.Set<Long> pendingSendSet = new java.util.HashSet<>();
+    /** Old LCE chunk positions still to hide. */
+    private final java.util.LinkedHashSet<Long> pendingHide = new java.util.LinkedHashSet<>();
+
+    /** One client tick: sends the next re-centered chunks, then hides old positions. */
+    void streamTick(final List<ByteBuf> out) {
+        for (int i = 0; i < STREAM_PER_TICK && !this.pendingSend.isEmpty(); i++) sendCached(this.pendingSend.poll(), out);
+        if (!this.pendingSend.isEmpty()) return;
+        final java.util.Iterator<Long> it = this.pendingHide.iterator();
+        for (int i = 0; i < HIDE_PER_TICK && it.hasNext(); i++) {
+            final long p = it.next();
+            it.remove();
+            out.add(ChunkWriter.visibility(this.alloc, (int) (p >> 32), (int) p, false));
+        }
+    }
+
+    /** Sends everything still waiting from a re-centering (before the next one starts). */
+    private void flushStream(final List<ByteBuf> out) {
+        while (!this.pendingSend.isEmpty()) sendCached(this.pendingSend.poll(), out);
+        for (long p : this.pendingHide) out.add(ChunkWriter.visibility(this.alloc, (int) (p >> 32), (int) p, false));
+        this.pendingHide.clear();
+    }
+
+    private void sendCached(final long k, final List<ByteBuf> out) {
+        this.pendingSendSet.remove(k);
+        final List<byte[]> packets = this.world.get(k);
+        final int cx = (int) (k >> 32), cz = (int) k;
+        if (packets == null || !inWorld(cx, cz)) return;
+        final int lx = cx - (this.ox >> 4), lz = cz - (this.oz >> 4);
+        this.pendingHide.remove(key(lx, lz)); // something lives here now: don't hide it later
+        out.add(ChunkWriter.visibility(this.alloc, lx, lz, true));
+        for (byte[] p : packets) out.add(patch(p));
+    }
+
+    /** Moves the LCE origin to (x, z): sends the chunks again shifted (nearest first, see streamTick) and moves the entities. */
     void recenter(final double x, final double z, final List<ByteBuf> out) {
+        flushStream(out);
+        final java.util.Set<Long> oldPositions = new java.util.LinkedHashSet<>();
         for (long k : this.world.keySet()) {
             final int cx = (int) (k >> 32), cz = (int) k;
-            if (inWorld(cx, cz)) out.add(ChunkWriter.visibility(this.alloc, cx - (this.ox >> 4), cz - (this.oz >> 4), false));
+            if (inWorld(cx, cz)) oldPositions.add(key(cx - (this.ox >> 4), cz - (this.oz >> 4)));
         }
         final int nx = Math.floorDiv((int) Math.floor(x), 16) * 16, nz = Math.floorDiv((int) Math.floor(z), 16) * 16;
         if (this.havePos && (nx != this.ox || nz != this.oz)) {
@@ -74,11 +120,28 @@ public final class JavaToLce {
         this.ox = nx;
         this.oz = nz;
         this.havePos = true;
-        for (Map.Entry<Long, List<byte[]>> e : this.world.entrySet()) {
-            final int cx = (int) (e.getKey() >> 32), cz = (int) (long) e.getKey();
+        // old positions a re-sent chunk will cover don't need hiding (the full chunk replaces them)
+        final int pcx = Math.floorDiv((int) Math.floor(x), 16), pcz = Math.floorDiv((int) Math.floor(z), 16);
+        final List<Long> chunks = new ArrayList<>();
+        for (long k : this.world.keySet()) {
+            final int cx = (int) (k >> 32), cz = (int) k;
             if (!inWorld(cx, cz)) continue;
-            out.add(ChunkWriter.visibility(this.alloc, cx - (this.ox >> 4), cz - (this.oz >> 4), true));
-            for (byte[] p : e.getValue()) out.add(patch(p));
+            chunks.add(k);
+            oldPositions.remove(key(cx - (this.ox >> 4), cz - (this.oz >> 4)));
+        }
+        this.pendingHide.addAll(oldPositions);
+        chunks.sort(java.util.Comparator.comparingInt(k -> {
+            final int dx = (int) (k >> 32) - pcx, dz = (int) (long) k - pcz;
+            return dx * dx + dz * dz;
+        }));
+        for (long k : chunks) {
+            final int dx = (int) (k >> 32) - pcx, dz = (int) k - pcz;
+            if (Math.abs(dx) <= RECENTER_NOW_RADIUS && Math.abs(dz) <= RECENTER_NOW_RADIUS) {
+                sendCached(k, out);
+            } else {
+                this.pendingSend.add(k);
+                this.pendingSendSet.add(k);
+            }
         }
         // paintings: remove and spawn again at the new LCE position
         final List<Integer> paintings = new ArrayList<>(this.entities.paintings().keySet());
@@ -121,9 +184,20 @@ public final class JavaToLce {
         b.release();
         final long k = key(cx, cz);
         final int id = bytes[0] & 0xFF;
+        final boolean waiting = this.pendingSendSet.contains(k); // re-centering will send it: only cache for now
         if (id == 0x32) { // visibility
-            if (bytes[9] == 0) this.world.remove(k);
-            if (inWorld(cx, cz)) out.add(patch(bytes));
+            if (bytes[9] == 0) {
+                this.world.remove(k);
+                if (waiting) { // unloaded before we sent it again: nothing to do on the client
+                    this.pendingSendSet.remove(k);
+                    this.pendingSend.remove(k);
+                    return;
+                }
+            }
+            if (inWorld(cx, cz)) {
+                this.pendingHide.remove(key(cx - (this.ox >> 4), cz - (this.oz >> 4)));
+                out.add(patch(bytes));
+            }
             return;
         }
         List<byte[]> list = this.world.get(k);
@@ -132,7 +206,11 @@ public final class JavaToLce {
             this.world.put(k, list);
         }
         if (list.size() < 1024) list.add(bytes);
-        if (inWorld(cx, cz)) out.add(patch(bytes));
+        if (waiting) return;
+        if (inWorld(cx, cz)) {
+            this.pendingHide.remove(key(cx - (this.ox >> 4), cz - (this.oz >> 4)));
+            out.add(patch(bytes));
+        }
     }
 
     /** A copy of a world packet with its coordinates moved into LCE space. */
@@ -257,6 +335,9 @@ public final class JavaToLce {
                 this.gameMode = gm & 7;
                 this.entities.clear();
                 this.world.clear();
+                this.pendingSend.clear();
+                this.pendingSendSet.clear();
+                this.pendingHide.clear(); // the respawn unloads the whole LCE level anyway
                 this.havePos = false;
                 final ByteBuf b = pkt(0x09);
                 b.writeByte(dim);

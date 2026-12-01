@@ -38,9 +38,10 @@ the plugin moves the world under you: it keeps an **offset** between Java and LC
 plays near its own 0,0.
 
 - When you join, the LCE world is centered on your Java position, so far-away spawns work.
-- When you get near the LCE edge (about 150 chunks out), the plugin **re-centers**. It hides the loaded chunks, sends them
-  again (from a cache) at their new LCE coordinates, moves all entities along (paintings are removed and spawned again) and teleports you to the same spot in the new
-  frame. You see a short hitch, and then you can keep walking.
+- When you get near the LCE edge (about 150 chunks out), the plugin **re-centers**: it moves all entities along and
+  teleports you to the same spot in the new frame. The 5x5 chunks around you are sent again right away, the rest of
+  the cached chunks follow nearest-first, 6 per tick, and the old copies are removed after that. So there is no big
+  freeze, just chunks further away popping back in over a few seconds.
 - Every coordinate going in either direction is translated: blocks, entities, sounds, signs, tile entities (including
   their NBT), digging, placing, etc.
 - The Nether (40 chunks wide on LCE) and the End (18 chunks) re-center more often for the same reason.

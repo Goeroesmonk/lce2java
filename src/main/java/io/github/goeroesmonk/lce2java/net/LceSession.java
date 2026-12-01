@@ -238,6 +238,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             }
             default -> {
                 final ByteBuf javaPacket = lceToJava(id, in);
+                if (this.state == State.PLAY && id >= 0x0A && id <= 0x0D && this.toLce != null) streamWorld();
                 if (javaPacket != null) {
                     if (this.state == State.PLAY && this.javaPlay) {
                         if (id >= 0x0A && id <= 0x0D) sendCraftBatch();
@@ -733,6 +734,15 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         b.writeByte(action);
         b.writeInt(0);
         return b;
+    }
+
+    /** One client tick of a running re-centering (more chunks at their new position). */
+    private void streamWorld() {
+        final List<ByteBuf> out = new ArrayList<>();
+        this.toLce.streamTick(out);
+        if (out.isEmpty()) return;
+        for (ByteBuf b : out) writeLce(b);
+        this.ctx.flush();
     }
 
     boolean skinsOn() {
