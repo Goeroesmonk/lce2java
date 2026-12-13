@@ -33,6 +33,8 @@ public final class JavaToLce {
     /** Chunks the LCE client can have: |chunk x / z| < limit. */
     private final int chunkLimit;
     private final int xzSize;
+    /** Config "recenter": false keeps the LCE origin on Java 0,0. */
+    private final boolean recentering;
 
     // ------------------------------------------------------------------ world offset
     // LCE worlds are at most 320 chunks wide around 0,0. The plugin keeps the player near the LCE origin: LCE x = Java x - ox.
@@ -61,6 +63,7 @@ public final class JavaToLce {
 
     /** Is the player (Java block coordinates) far enough from the LCE origin to re-center? */
     boolean needsRecenter(final double x, final double z) {
+        if (!this.recentering) return false;
         final int limit = limitChunks() * 16;
         final int t = Math.max(limit - 12 * 16, limit / 2);
         return Math.abs(x - this.ox) > t || Math.abs(z - this.oz) > t;
@@ -118,7 +121,8 @@ public final class JavaToLce {
             final int cx = (int) (k >> 32), cz = (int) k;
             if (inWorld(cx, cz)) oldPositions.add(key(cx - (this.ox >> 4), cz - (this.oz >> 4)));
         }
-        final int nx = Math.floorDiv((int) Math.floor(x), 16) * 16, nz = Math.floorDiv((int) Math.floor(z), 16) * 16;
+        final int nx = this.recentering ? Math.floorDiv((int) Math.floor(x), 16) * 16 : 0;
+        final int nz = this.recentering ? Math.floorDiv((int) Math.floor(z), 16) * 16 : 0;
         if (this.havePos && (nx != this.ox || nz != this.oz)) {
             Logger.LOGGER.info("[lce2java] re-centering the LCE world on " + nx + ", " + nz);
         }
@@ -246,7 +250,8 @@ public final class JavaToLce {
         return b;
     }
 
-    JavaToLce(final ByteBufAllocator alloc, final EntityMap entities, final LceSession session, final int xzSize, final boolean debug) {
+    JavaToLce(final ByteBufAllocator alloc, final EntityMap entities, final LceSession session, final int xzSize, final boolean debug, final boolean recentering) {
+        this.recentering = recentering;
         this.alloc = alloc;
         this.entities = entities;
         this.session = session;
@@ -305,15 +310,23 @@ public final class JavaToLce {
                 out.add(b);
             }
             case 0x04 -> { // equipment
+                final int equipEid = in.readInt();
+                final short equipSlot = in.readShort();
+                final int equipId = in.getShort(in.readerIndex());
+                if (equipSlot > 0 && equipId >= 298 && equipId <= 301) {
+                    // leather armor: the client crashes when it first draws it (right after loading armor/cloth_2*.png)
+                    in.skipBytes(in.readableBytes());
+                    return;
+                }
                 final ByteBuf b = pkt(0x05);
-                b.writeInt(this.entities.lce(in.readInt()));
-                b.writeShort(in.readShort());
+                b.writeInt(this.entities.lce(equipEid));
+                b.writeShort(equipSlot);
                 Types.itemJavaToLce(in, b);
                 out.add(b);
             }
             case 0x05 -> { // spawn position
                 final int x = in.readInt(), y = in.readInt(), z = in.readInt();
-                if (!this.havePos && this.world.isEmpty()) { // chunks may come before the first position
+                if (this.recentering && !this.havePos && this.world.isEmpty()) { // chunks may come before the first position
                     this.ox = Math.floorDiv(x, 16) * 16;
                     this.oz = Math.floorDiv(z, 16) * 16;
                 }

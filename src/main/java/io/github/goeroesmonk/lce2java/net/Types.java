@@ -181,7 +181,10 @@ public final class Types {
                 case 0 -> out.writeByte(in.readByte());
                 case 1 -> out.writeShort(in.readShort());
                 case 2, 3 -> out.writeInt(in.readInt());
-                case 4 -> writeLce(out, readJava(in));
+                case 4 -> { // LCE reads metadata strings with a 64 character limit (older clients overrun a buffer on longer ones)
+                    final String text = readJava(in);
+                    writeLce(out, text.length() > 64 ? text.substring(0, 64) : text);
+                }
                 case 5 -> itemJavaToLce(in, out);
                 case 6 -> {
                     out.writeInt(in.readInt());

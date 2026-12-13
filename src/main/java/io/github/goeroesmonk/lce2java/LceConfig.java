@@ -21,6 +21,8 @@ public final class LceConfig {
             {"max-players", "8", "Max players shown to LCE clients (LCE supports up to 8 per game, Revelations more)."},
             {"world-size", "320", "Width of the world in chunks the LCE client is told (320 = large world, the maximum).\n"
                     + "LCE clients can't go further than half of it from 0,0 (2560 blocks for 320)."},
+            {"recenter", "true", "Move the LCE world along when you get near its edge. false = LCE coordinates are the Java coordinates,\n"
+                    + "but you only see the world within half of world-size from 0,0."},
             {"trust-players", "true", "Tell LCE clients they may build, mine, use doors and containers (the Java server decides anyway)."},
             {"skins", "true", "Show Java players' skins to LCE clients (downloaded from textures.minecraft.net, converted to 64x32)."},
             {"skin-lookup", "true", "When the server sends no skin (offline mode), look the player name up at Mojang to find one."},
@@ -78,6 +80,10 @@ public final class LceConfig {
 
     public int worldSize() {
         return intValue("world-size", 320, 54, 320);
+    }
+
+    public boolean recenter() {
+        return Boolean.parseBoolean(v.get("recenter"));
     }
 
     public boolean trustPlayers() {

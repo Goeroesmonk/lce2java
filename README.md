@@ -47,6 +47,9 @@ plays near its own 0,0.
 - The Nether is only 40 chunks wide on LCE (the client forces nether scale 8 on 320-chunk worlds), so it re-centers
   more often. The End is as big as the overworld on the LCE client.
 
+Set `recenter: "false"` in the config to turn re-centering off. LCE coordinates are then the Java coordinates, and you
+only see the world within half of `world-size` from 0,0 (2560 blocks at 320).
+
 The coordinates the LCE client shows are relative to the current center, not real Java coordinates. Type **`/cords`**
 (or `/coords`) in chat to see your real Java coordinates.
 
