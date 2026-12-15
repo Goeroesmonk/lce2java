@@ -640,7 +640,8 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         if (this.state == State.CLOSED) return;
         Logger.LOGGER.info("lce2java: disconnecting " + this.lceName + ": " + reason);
         if (this.ctx.channel().isActive()) {
-            writeLce(this.toLce.chat("§c" + reason));
+            // Before the join is complete the client has no player yet: a chat packet then crashes it (null read), so it only gets the disconnect.
+            if (this.state == State.PLAY) writeLce(this.toLce.chat("§c" + reason));
             final ByteBuf b = this.ctx.alloc().buffer(5);
             b.writeByte(0xFF);
             b.writeInt(8); // eDisconnect_Kicked
