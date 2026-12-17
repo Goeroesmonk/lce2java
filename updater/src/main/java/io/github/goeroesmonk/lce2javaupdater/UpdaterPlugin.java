@@ -79,7 +79,12 @@ public class UpdaterPlugin extends ViaProxyPlugin {
                 throw new IOException("the download is not the lce2java plugin");
             }
         }
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.FileSystemException e) {
+            Files.deleteIfExists(tmp);
+            throw new IOException("cannot replace " + target.getFileName() + " while it is in use (Windows locks loaded jars)", e);
+        }
         Logger.LOGGER.info("[lce2java-updater] updated " + target.getFileName());
         return true;
     }
