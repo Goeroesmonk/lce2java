@@ -52,3 +52,11 @@ jar {
         rename { "LICENSE_${rootProject.name}" }
     }
 }
+
+// Same sources, same bytes: the updater compares jars, so a rebuild alone must not restart servers
+allprojects {
+    tasks.withType(AbstractArchiveTask).configureEach {
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+}
