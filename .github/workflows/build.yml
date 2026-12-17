@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,4 +23,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: lce2java
-          path: build/libs/*.jar
+          path: |
+            build/libs/*.jar
+            updater/build/libs/*.jar
+      # The "latest" pre-release is what lce2java-updater downloads
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/libs/lce2java-*.jar lce2java.jar
+          cp updater/build/libs/lce2java-updater-*.jar lce2java-updater.jar
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" --notes "Built automatically from main, for lce2java-updater."
+          gh release upload latest lce2java.jar lce2java-updater.jar --clobber

@@ -106,3 +106,9 @@ This project contains no Minecraft source code.
 ## License
 
 GPL-3.0, same as ViaProxy.
+
+## Automatic updates
+
+Put `lce2java-updater.jar` (from the `latest` release) in ViaProxy's `plugins` folder. At startup and every 10 minutes it
+downloads the newest build, and if it differs it replaces `lce2java*.jar` and restarts ViaProxy, dropping connected players.
+Under systemd or Docker set `restart: "exit"` in `plugins/lce2java-updater/config.yml` and let the service restart it.

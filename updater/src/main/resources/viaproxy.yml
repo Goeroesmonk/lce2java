@@ -1,0 +1,5 @@
+name: "lce2java-updater"
+version: "1.0"
+author: "Goeroesmonk"
+main: "io.github.goeroesmonk.lce2javaupdater.UpdaterPlugin"
+min-version: "3.4.0"
