@@ -6,7 +6,7 @@ base {
     archivesName = "lce2java-updater"
 }
 
-version = rootProject.maven_version
+version = rootProject.version
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(21)

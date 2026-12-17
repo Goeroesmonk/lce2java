@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+# one at a time, so two pushes can't get the same version number
+concurrency:
+  group: build-${{ github.ref }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +23,18 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: chmod +x gradlew
-      - run: ./gradlew build --no-daemon
+      # 1.<version_minor>.<xxx>: one more than the version of the "latest" release
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          minor=$(sed -n 's/^version_minor=//p' gradle.properties | tr -d '[:space:]')
+          last=$(gh release view latest --json name --jq .name 2>/dev/null || true)
+          patch=0
+          case "$last" in "1.$minor."*) patch=$((10#${last##*.})) ;; esac
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then patch=$((patch + 1)); fi
+          echo "version=$(printf '1.%s.%03d' "$minor" "$patch")" >> "$GITHUB_OUTPUT"
+      - run: ./gradlew build --no-daemon -Prelease_version=${{ steps.version.outputs.version }}
       - uses: actions/upload-artifact@v7
         with:
           name: lce2java
@@ -35,3 +50,4 @@ jobs:
           cp updater/build/libs/lce2java-updater-*.jar lce2java-updater.jar
           gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" --notes "Built automatically from main, for lce2java-updater."
           gh release upload latest lce2java.jar lce2java-updater.jar --clobber
+          gh release edit latest --title "${{ steps.version.outputs.version }}"
