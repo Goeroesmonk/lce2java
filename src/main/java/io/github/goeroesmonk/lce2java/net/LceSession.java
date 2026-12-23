@@ -300,7 +300,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         Types.writeLce(b, "");
         Types.writeLce(b, JavaToLce.levelType(levelType));
         b.writeLong(0);                   // seed
-        b.writeInt(gameMode);             // incl. hardcore bit 8
+        b.writeInt(JavaToLce.lceGameMode(gameMode)); // incl. hardcore bit 8 (LCE has no spectator mode)
         b.writeByte(dimension);
         b.writeByte(0);                   // map height (256)
         b.writeByte(Math.min(this.config.maxPlayers(), Math.max(maxPlayers, 1)));
@@ -475,7 +475,16 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             }
             case 0x66 -> { // container click
                 final ByteBuf b = java(0x0E);
-                b.writeBytes(in, 1 + 2 + 1 + 2 + 1);
+                final byte window = in.readByte();
+                final int slot = this.toLce.slotToJava(window, in.readShort());
+                if (slot == -1 && this.toLce.padWindow == window) { // one of the empty slots we added to the chest
+                    b.release();
+                    in.skipBytes(in.readableBytes());
+                    return null;
+                }
+                b.writeByte(window);
+                b.writeShort(slot);
+                b.writeBytes(in, 1 + 2 + 1);
                 Types.itemLceToJava(in, b);
                 return b;
             }

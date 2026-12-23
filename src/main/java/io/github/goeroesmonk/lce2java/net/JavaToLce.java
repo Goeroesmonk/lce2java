@@ -30,6 +30,25 @@ public final class JavaToLce {
 
     int dimension;
     int gameMode;
+
+    /** Chests LCE can't show as they are (e.g. 36 slots): window id, Java size and the size LCE is told. -1 = none. */
+    int padWindow = -1, padFrom, padTo;
+
+    /** LCE has no spectator mode: 3 becomes adventure (2). */
+    static int lceGameMode(final int mode) {
+        return (mode & 7) == 3 ? (mode & ~7) | 2 : mode;
+    }
+
+    /** Java container slot -> LCE slot. */
+    int slotToLce(final int window, final int slot) {
+        return window == this.padWindow && slot >= this.padFrom ? slot + (this.padTo - this.padFrom) : slot;
+    }
+
+    /** LCE container slot -> Java slot, or -1 for one of the empty slots we added. */
+    int slotToJava(final int window, final int slot) {
+        if (window != this.padWindow || slot < this.padFrom) return slot;
+        return slot < this.padTo ? -1 : slot - (this.padTo - this.padFrom);
+    }
     /** Chunks the LCE client can have: |chunk x / z| < limit. */
     private final int chunkLimit;
     private final int xzSize;
@@ -359,7 +378,7 @@ public final class JavaToLce {
                 this.havePos = false;
                 final ByteBuf b = pkt(0x09);
                 b.writeByte(dim);
-                b.writeByte(gm);
+                b.writeByte(lceGameMode(gm));
                 b.writeShort(256);
                 Types.writeLce(b, levelType(lt));
                 b.writeLong(0);
@@ -706,7 +725,7 @@ public final class JavaToLce {
                 if (reason == 3) this.gameMode = (int) value;
                 final ByteBuf b = pkt(0x46);
                 b.writeByte(reason);
-                b.writeByte((int) value);
+                b.writeByte(reason == 3 ? lceGameMode((int) value) : (int) value);
                 out.add(b);
             }
             case 0x2C -> { // global entity (lightning)
@@ -725,16 +744,26 @@ public final class JavaToLce {
                 final boolean useTitle = in.readBoolean();
                 final int eid = type == 11 ? in.readInt() : 0;
                 this.session.crafting.openWindow(window, type);
+                // The LCE chest screens only exist with 3 or 6 rows: the client closes anything else right away
+                this.padWindow = -1;
+                int lceSlots = slots;
+                if (type == 0 && slots != 27 && slots != 54 && slots > 0 && slots <= 54) {
+                    lceSlots = slots <= 27 ? 27 : 54;
+                    this.padWindow = window;
+                    this.padFrom = slots;
+                    this.padTo = lceSlots;
+                }
                 final ByteBuf b = pkt(0x64);
                 b.writeByte(window);
                 b.writeByte(type);
-                b.writeByte(slots);
+                b.writeByte(lceSlots);
                 b.writeBoolean(useTitle);
                 if (type == 11) b.writeInt(this.entities.lce(eid));
                 if (useTitle) Types.writeLce(b, Nbt.strip(title)); // LCE shows window titles as plain text
                 out.add(b);
             }
             case 0x2E -> {
+                this.padWindow = -1;
                 this.session.crafting.closeWindow();
                 copy(in, out, 0x65, "b");
             }
@@ -742,18 +771,23 @@ public final class JavaToLce {
                 final ByteBuf b = pkt(0x67);
                 final int window = in.readByte(), slot = in.readShort();
                 b.writeByte(window);
-                b.writeShort(slot);
+                b.writeShort(slotToLce(window, slot));
                 this.session.crafting.setSlot(window, slot, in);
                 Types.itemJavaToLce(in, b);
                 out.add(b);
             }
             case 0x30 -> {
                 final ByteBuf b = pkt(0x68);
-                b.writeByte(in.readByte());
+                final int itemsWindow = in.readByte();
+                b.writeByte(itemsWindow);
                 final int count = in.readShort();
-                b.writeShort(count);
-                this.session.crafting.windowItems(b.getByte(b.writerIndex() - 3), count, in);
-                for (int i = 0; i < count; i++) Types.itemJavaToLce(in, b);
+                final int extra = itemsWindow == this.padWindow ? this.padTo - this.padFrom : 0;
+                b.writeShort(count + extra);
+                this.session.crafting.windowItems(itemsWindow, count, in);
+                for (int i = 0; i < count; i++) {
+                    if (extra > 0 && i == this.padFrom) for (int k = 0; k < extra; k++) b.writeShort(-1);
+                    Types.itemJavaToLce(in, b);
+                }
                 out.add(b);
             }
             case 0x31 -> copy(in, out, 0x69, "bss");
