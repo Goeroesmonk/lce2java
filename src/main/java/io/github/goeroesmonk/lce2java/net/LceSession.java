@@ -470,7 +470,15 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             case 0x65 -> {
                 final ByteBuf b = java(0x0D);
                 final int window = in.readByte();
-                if (window != 0) this.crafting.closeWindow();
+                if (window != 0 && this.toLce.swallowClose) { // the client closing the screen the server just replaced
+                    this.toLce.swallowClose = false;
+                    b.release();
+                    return null;
+                }
+                if (window != 0) {
+                    this.toLce.windowOpen = false;
+                    this.crafting.closeWindow();
+                }
                 b.writeByte(window);
                 return b;
             }

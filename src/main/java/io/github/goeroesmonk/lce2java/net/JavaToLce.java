@@ -33,6 +33,9 @@ public final class JavaToLce {
 
     /** Chests LCE can't show as they are (e.g. 36 slots): window id, Java size and the size LCE is told. -1 = none. */
     int padWindow = -1, padFrom, padTo;
+    /** A window is open on the client; when the server opens another one the client sends a close for the old one, which must not reach the server */
+    boolean windowOpen;
+    boolean swallowClose;
 
     /** LCE has no spectator mode: 3 becomes adventure (2). */
     static int lceGameMode(final int mode) {
@@ -744,6 +747,8 @@ public final class JavaToLce {
                 final boolean useTitle = in.readBoolean();
                 final int eid = type == 11 ? in.readInt() : 0;
                 this.session.crafting.openWindow(window, type);
+                this.swallowClose = this.windowOpen;
+                this.windowOpen = true;
                 // The LCE chest screens only exist with 3 or 6 rows: the client closes anything else right away
                 this.padWindow = -1;
                 int lceSlots = slots;
@@ -763,6 +768,8 @@ public final class JavaToLce {
                 out.add(b);
             }
             case 0x2E -> {
+                this.windowOpen = false;
+                this.swallowClose = false;
                 this.padWindow = -1;
                 this.session.crafting.closeWindow();
                 copy(in, out, 0x65, "b");
