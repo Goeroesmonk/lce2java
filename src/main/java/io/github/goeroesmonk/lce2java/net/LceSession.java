@@ -1,5 +1,6 @@
 package io.github.goeroesmonk.lce2java.net;
 
+import java.util.concurrent.TimeUnit;
 import io.github.goeroesmonk.lce2java.LceConfig;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBuf;
@@ -866,6 +867,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             final int lceEid = this.entities.self(eid);
             sendLogin(lceEid, gameMode, dimension, difficulty, maxPlayers, levelType);
             this.state = State.PLAY;
+            this.joinedAt = System.currentTimeMillis();
             sendClientInfo();
             Logger.LOGGER.info("lce2java: " + this.lceName + " joined (entity " + eid + ", game mode " + (gameMode & 7) + ", dimension " + dimension + ")");
             return;
@@ -878,8 +880,21 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             for (ByteBuf b : out) b.release();
             throw e;
         }
+        // The LCE client refuses to open a screen while it is still loading in: hold window packets back for a moment after joining
+        final long wait = 4000 - (System.currentTimeMillis() - this.joinedAt);
+        if (wait > 0 && (id == 0x2D || id == 0x2E || id == 0x2F || id == 0x30)) {
+            this.ctx.channel().eventLoop().schedule(() -> {
+                for (ByteBuf b : out) {
+                    if (this.ctx.channel().isActive()) writeLce(b);
+                    else b.release();
+                }
+            }, wait, TimeUnit.MILLISECONDS);
+            return;
+        }
         for (ByteBuf b : out) writeLce(b);
     }
+
+    private long joinedAt;
 
     /** What a Java client sends right after joining: its settings and brand (some servers ignore chat from clients that don't). */
     private void sendClientInfo() {
