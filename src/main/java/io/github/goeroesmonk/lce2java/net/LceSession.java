@@ -889,7 +889,10 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             throw e;
         }
         // The LCE client refuses to open a screen while it is still loading in: hold window packets back for a moment after joining
-        final long wait = 4000 - (System.currentTimeMillis() - this.joinedAt);
+        final boolean replace = this.toLce.replacing; // a window replaced another: the close goes out now, the open follows once the client closed it
+        this.toLce.replacing = false;
+        if (replace) writeLce(out.remove(0));
+        final long wait = Math.max(4000 - (System.currentTimeMillis() - this.joinedAt), replace ? 300 : 0);
         if (this.held != null || (wait > 0 && (id == 0x2D || id == 0x2E || id == 0x2F || id == 0x30))) {
             if (this.held == null) {
                 this.held = new ArrayList<>();
