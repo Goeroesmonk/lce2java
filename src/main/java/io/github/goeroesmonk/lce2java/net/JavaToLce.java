@@ -788,6 +788,8 @@ public final class JavaToLce {
                     if (extra > 0 && i == this.padFrom) for (int k = 0; k < extra; k++) b.writeShort(-1);
                     Types.itemJavaToLce(in, b);
                 }
+                // some servers only send the chest part: the added slots then come last
+                if (extra > 0 && count <= this.padFrom) for (int k = 0; k < extra; k++) b.writeShort(-1);
                 out.add(b);
             }
             case 0x31 -> copy(in, out, 0x69, "bss");
