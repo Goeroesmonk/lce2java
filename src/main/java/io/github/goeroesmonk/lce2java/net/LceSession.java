@@ -882,19 +882,26 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
         }
         // The LCE client refuses to open a screen while it is still loading in: hold window packets back for a moment after joining
         final long wait = 4000 - (System.currentTimeMillis() - this.joinedAt);
-        if (wait > 0 && (id == 0x2D || id == 0x2E || id == 0x2F || id == 0x30)) {
-            this.ctx.channel().eventLoop().schedule(() -> {
-                for (ByteBuf b : out) {
-                    if (this.ctx.channel().isActive()) writeLce(b);
-                    else b.release();
-                }
-            }, wait, TimeUnit.MILLISECONDS);
+        if (this.held != null || (wait > 0 && (id == 0x2D || id == 0x2E || id == 0x2F || id == 0x30))) {
+            if (this.held == null) {
+                this.held = new ArrayList<>();
+                this.ctx.channel().eventLoop().schedule(() -> {
+                    final List<ByteBuf> q = this.held;
+                    this.held = null;
+                    for (ByteBuf b : q) {
+                        if (this.ctx.channel().isActive()) writeLce(b);
+                        else b.release();
+                    }
+                }, Math.max(wait, 0), TimeUnit.MILLISECONDS);
+            }
+            this.held.addAll(out); // everything after the first held packet queues up too, so the order stays
             return;
         }
         for (ByteBuf b : out) writeLce(b);
     }
 
     private long joinedAt;
+    private List<ByteBuf> held;
 
     /** What a Java client sends right after joining: its settings and brand (some servers ignore chat from clients that don't). */
     private void sendClientInfo() {
