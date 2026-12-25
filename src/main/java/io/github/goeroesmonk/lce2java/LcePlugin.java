@@ -34,6 +34,7 @@ public class LcePlugin extends ViaProxyPlugin {
 
     private EventLoopGroup group;
     private Channel listener;
+    private LanBroadcast lan;
 
     public static LceConfig config() {
         return config;
@@ -79,6 +80,7 @@ public class LcePlugin extends ViaProxyPlugin {
                         }
                     })
                     .bind(bind).syncUninterruptibly().channel();
+            if (config.lanAnnounce()) this.lan = LanBroadcast.start(this.group, config.lanName(), bind.getPort(), config.lanPort(), config.maxPlayers());
             Logger.LOGGER.info("lce2java: listening for LCE Revelations clients on " + bind + " (Java side via ViaProxy at " + proxy + ")");
         } catch (Throwable t) {
             Logger.LOGGER.error("lce2java: could not listen on " + bind, t);
@@ -87,6 +89,10 @@ public class LcePlugin extends ViaProxyPlugin {
     }
 
     private synchronized void stop() {
+        if (this.lan != null) {
+            this.lan.stop();
+            this.lan = null;
+        }
         if (this.listener != null) {
             this.listener.close().syncUninterruptibly();
             this.listener = null;

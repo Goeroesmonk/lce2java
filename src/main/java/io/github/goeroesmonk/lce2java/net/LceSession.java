@@ -145,6 +145,10 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     public void channelInactive(final ChannelHandlerContext ctx) throws Exception {
         this.state = State.CLOSED;
         if (this.java != null) this.java.close();
+        if (this.counted) {
+            this.counted = false;
+            io.github.goeroesmonk.lce2java.LanBroadcast.PLAYERS.decrementAndGet();
+        }
         release();
         Logger.LOGGER.info("lce2java: " + this.lceName + " left");
         super.channelInactive(ctx);
@@ -876,6 +880,8 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
             sendLogin(lceEid, gameMode, dimension, difficulty, maxPlayers, levelType);
             this.state = State.PLAY;
             this.joinedAt = System.currentTimeMillis();
+            this.counted = true;
+            io.github.goeroesmonk.lce2java.LanBroadcast.PLAYERS.incrementAndGet();
             sendClientInfo();
             Logger.LOGGER.info("lce2java: " + this.lceName + " joined (entity " + eid + ", game mode " + (gameMode & 7) + ", dimension " + dimension + ")");
             return;
@@ -912,6 +918,7 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
     }
 
     private long joinedAt;
+    private boolean counted;
     private List<ByteBuf> held;
 
     /** What a Java client sends right after joining: its settings and brand (some servers ignore chat from clients that don't). */

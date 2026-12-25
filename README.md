@@ -114,3 +114,12 @@ downloads the newest build, and if it differs it replaces `lce2java*.jar` and re
 Under systemd or Docker set `restart: "exit"` in `plugins/lce2java-updater/config.yml` and let the service restart it.
 
 The updater works on Linux. Windows locks loaded jars, so there it only logs that it could not replace the plugin.
+
+## Credits
+
+Some fixes come from reading how other projects solve the same problems:
+
+- [DeveloperExotic/LegacyCrossPlay](https://github.com/DeveloperExotic/LegacyCrossPlay) (GPL-3.0): the LAN announcement packet layout,
+  the furnace property order and the villager trade packet.
+- [NyunuBit/ViaProxyTweaks](https://github.com/NyunuBit/ViaProxyTweaks) (`via-proxy-lce-bridge`): the ViaProxy plugin that bundles LegacyCrossPlay,
+  which led us to it.

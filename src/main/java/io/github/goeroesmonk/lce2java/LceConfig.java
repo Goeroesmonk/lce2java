@@ -27,6 +27,9 @@ public final class LceConfig {
             {"skins", "true", "Show Java players' skins to LCE clients (downloaded from textures.minecraft.net, converted to 64x32)."},
             {"skin-lookup", "true", "When the server sends no skin (offline mode), look the player name up at Mojang to find one."},
             {"item-colors", "true", "Show colours in item names and lore as LCE HTML colours. false = plain text (use it if LCE clients crash on coloured items)."},
+            {"lan-announce", "true", "Show the proxy in the Join Game list of LCE clients on the same local network (UDP broadcast once a second).\nIt does nothing for clients on other networks."},
+            {"lan-name", "ViaProxy LCE", "Name shown in that list (32 characters at most)."},
+            {"lan-port", "25569", "UDP port LCE clients listen on for those announcements."},
             {"debug", "false", "Log every packet."},
     };
 
@@ -101,6 +104,18 @@ public final class LceConfig {
 
     public boolean itemColors() {
         return Boolean.parseBoolean(v.get("item-colors"));
+    }
+
+    public boolean lanAnnounce() {
+        return Boolean.parseBoolean(v.get("lan-announce"));
+    }
+
+    public String lanName() {
+        return v.get("lan-name");
+    }
+
+    public int lanPort() {
+        return intValue("lan-port", 25569, 1, 65535);
     }
 
     public boolean debug() {
