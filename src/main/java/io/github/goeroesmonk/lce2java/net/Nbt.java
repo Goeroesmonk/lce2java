@@ -103,7 +103,7 @@ final class Nbt {
         return sb.toString();
     }
 
-    /** Item names and lore with colour codes become LCE HTML colours (the rest of the NBT is copied as it is). */
+    /** Item names and lore lose their colour codes (the rest of the NBT is copied as it is). */
     static byte[] colorize(final byte[] raw) {
         if (raw.length < 3 || raw[0] != 10) return raw;
         try {
@@ -129,7 +129,7 @@ final class Nbt {
                 final byte[] bytes = new byte[len];
                 b.get(bytes);
                 String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                if ((parent.equals("display") && name.equals("Name")) || parent.equals("Lore")) text = html(text);
+                if ((parent.equals("display") && name.equals("Name")) || parent.equals("Lore")) text = strip(text);
                 final byte[] enc = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 out.writeShort(enc.length);
                 out.write(enc);

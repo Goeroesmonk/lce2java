@@ -99,7 +99,7 @@ public final class Types {
         }
         final byte[] gz = new byte[len];
         in.readBytes(gz);
-        final byte[] raw = gunzip(gz); // colour codes: Nbt.colorize crashed LCE clients (heap corruption), so item names stay as they are
+        final byte[] raw = Nbt.colorize(gunzip(gz)); // item names and lore: colour codes stripped (the HTML colours crashed LCE clients)
         out.writeShort(raw.length);
         out.writeBytes(raw);
     }
