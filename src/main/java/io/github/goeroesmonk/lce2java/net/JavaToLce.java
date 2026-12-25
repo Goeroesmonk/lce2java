@@ -33,6 +33,7 @@ public final class JavaToLce {
 
     /** Chests LCE can't show as they are (e.g. 36 slots): window id, Java size and the size LCE is told. -1 = none. */
     int padWindow = -1, padFrom, padTo;
+    private int windowType = -1;
     /** A window is open on the client; when the server opens another one the client sends a close for the old one, which must not reach the server */
     boolean windowOpen;
     boolean swallowClose;
@@ -758,6 +759,7 @@ public final class JavaToLce {
                 }
                 this.windowOpen = true;
                 this.openWindowId = window;
+                this.windowType = type;
                 // The LCE chest screens only exist with 3 or 6 rows: the client closes anything else right away
                 this.padWindow = -1;
                 int lceSlots = slots;
@@ -778,6 +780,7 @@ public final class JavaToLce {
             }
             case 0x2E -> {
                 this.windowOpen = false;
+                this.windowType = -1;
                 this.swallowClose = false;
                 this.padWindow = -1;
                 this.session.crafting.closeWindow();
@@ -808,7 +811,57 @@ public final class JavaToLce {
                 if (extra > 0 && count <= this.padFrom) for (int k = 0; k < extra; k++) b.writeShort(-1);
                 out.add(b);
             }
-            case 0x31 -> copy(in, out, 0x69, "bss");
+            case 0x31 -> { // window property (furnace: Java burn left / burn max / cook progress / cook total -> LCE cook progress / burn left / burn max)
+                final int window = in.readByte(), prop = in.readShort(), value = in.readShort();
+                int lceProp = prop;
+                if (this.windowType == 2 && window == this.openWindowId) {
+                    switch (prop) {
+                        case 0 -> lceProp = 1;
+                        case 1 -> lceProp = 2;
+                        case 2 -> lceProp = 0;
+                        default -> lceProp = -1; // LCE assumes the cook time itself
+                    }
+                }
+                if (lceProp >= 0) {
+                    final ByteBuf b = pkt(0x69);
+                    b.writeByte(window);
+                    b.writeShort(lceProp);
+                    b.writeShort(value);
+                    out.add(b);
+                }
+            }
+            case 0x3F -> { // plugin message: villager trades are the only one LCE has a use for
+                final String channel = Types.readJava(in);
+                final int len = in.readShort();
+                if (channel.equals("MC|TrList") && len > 0) {
+                    final ByteBuf data = in.readSlice(len);
+                    final ByteBuf payload = this.alloc.buffer();
+                    try {
+                        payload.writeInt(data.readInt());
+                        final int trades = data.readUnsignedByte();
+                        payload.writeByte(trades);
+                        for (int i = 0; i < trades; i++) {
+                            Types.itemJavaToLce(data, payload);          // buy 1
+                            Types.itemJavaToLce(data, payload);          // sell
+                            final boolean second = data.readBoolean();
+                            payload.writeBoolean(second);
+                            if (second) Types.itemJavaToLce(data, payload);
+                            payload.writeBoolean(data.readBoolean());    // disabled
+                            payload.writeInt(data.readInt());            // uses
+                            payload.writeInt(data.readInt());            // max uses
+                        }
+                        final ByteBuf b = pkt(0xFA);
+                        Types.writeLce(b, "MC|TrList");
+                        b.writeShort(payload.readableBytes());
+                        b.writeBytes(payload);
+                        out.add(b);
+                    } finally {
+                        payload.release();
+                    }
+                } else {
+                    in.skipBytes(in.readableBytes());
+                }
+            }
             case 0x32 -> {
                 final int window = in.getByte(in.readerIndex());
                 final short action = in.getShort(in.readerIndex() + 1);
