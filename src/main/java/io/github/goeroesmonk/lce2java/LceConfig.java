@@ -26,6 +26,7 @@ public final class LceConfig {
             {"trust-players", "true", "Tell LCE clients they may build, mine, use doors and containers (the Java server decides anyway)."},
             {"skins", "true", "Show Java players' skins to LCE clients (downloaded from textures.minecraft.net, converted to 64x32)."},
             {"skin-lookup", "true", "When the server sends no skin (offline mode), look the player name up at Mojang to find one."},
+            {"item-colors", "true", "Show colours in item names and lore as LCE HTML colours. false = plain text (use it if LCE clients crash on coloured items)."},
             {"debug", "false", "Log every packet."},
     };
 
@@ -96,6 +97,10 @@ public final class LceConfig {
 
     public boolean skinLookup() {
         return skins() && Boolean.parseBoolean(v.get("skin-lookup"));
+    }
+
+    public boolean itemColors() {
+        return Boolean.parseBoolean(v.get("item-colors"));
     }
 
     public boolean debug() {

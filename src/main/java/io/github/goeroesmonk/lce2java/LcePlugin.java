@@ -42,6 +42,7 @@ public class LcePlugin extends ViaProxyPlugin {
     @Override
     public void onEnable() {
         config = new LceConfig(this.getDataFolder());
+        io.github.goeroesmonk.lce2java.net.Nbt.htmlColors = config.itemColors();
         ViaProxy.EVENT_MANAGER.register(this);
         Logger.LOGGER.info("lce2java loaded: LCE clients will be accepted on " + config.lceBind() + " once the proxy runs");
     }

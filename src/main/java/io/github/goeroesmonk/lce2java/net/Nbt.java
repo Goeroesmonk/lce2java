@@ -5,7 +5,7 @@ import java.nio.ByteBuffer;
 /**
  * Minimal NBT walker: moves the "x" / "z" int tags of the root compound (tile entity positions) by the world offset.
  */
-final class Nbt {
+public final class Nbt {
 
     private Nbt() {
     }
@@ -63,6 +63,9 @@ final class Nbt {
     }
 
 
+    /** Item names and lore: LCE HTML colours (true) or plain text (false). Set from the config. */
+    public static volatile boolean htmlColors = true;
+
     private static final String COLORS = "0123456789abcdef";
     private static final int[] RGB = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
             0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
@@ -103,7 +106,7 @@ final class Nbt {
         return sb.toString();
     }
 
-    /** Item names and lore lose their colour codes (the rest of the NBT is copied as it is). */
+    /** Item names and lore get LCE HTML colours (or lose their codes, see htmlColors) (the rest of the NBT is copied as it is). */
     static byte[] colorize(final byte[] raw) {
         if (raw.length < 3 || raw[0] != 10) return raw;
         try {
@@ -129,7 +132,7 @@ final class Nbt {
                 final byte[] bytes = new byte[len];
                 b.get(bytes);
                 String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                if ((parent.equals("display") && name.equals("Name")) || parent.equals("Lore")) text = strip(text);
+                if ((parent.equals("display") && name.equals("Name")) || parent.equals("Lore")) text = htmlColors ? html(text) : strip(text);
                 final byte[] enc = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 out.writeShort(enc.length);
                 out.write(enc);
