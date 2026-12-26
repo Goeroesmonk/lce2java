@@ -487,6 +487,10 @@ public final class LceSession extends ChannelInboundHandlerAdapter {
                 return b;
             }
             case 0x66 -> { // container click
+                if (this.config.debug()) {
+                    final int r = in.readerIndex(); // window, slot, button, action, mode
+                    Logger.LOGGER.info("[lce2java] click window " + in.getByte(r) + " slot " + in.getShort(r + 1) + " button " + in.getByte(r + 3) + " mode " + in.getByte(r + 6));
+                }
                 final ByteBuf b = java(0x0E);
                 final byte window = in.readByte();
                 final int slot = this.toLce.slotToJava(window, in.readShort());
