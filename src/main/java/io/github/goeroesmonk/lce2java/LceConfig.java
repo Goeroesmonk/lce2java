@@ -30,6 +30,7 @@ public final class LceConfig {
             {"lan-announce", "true", "Show the proxy in the Join Game list of LCE clients on the same local network (UDP broadcast once a second).\nIt does nothing for clients on other networks."},
             {"lan-name", "ViaProxy LCE", "Name shown in that list (32 characters at most)."},
             {"lan-port", "25569", "UDP port LCE clients listen on for those announcements."},
+            {"max-shown-players", "7", "Most other players an LCE client is shown at once; the rest stay invisible to it. Raise it if the client copes\n(busy lobbies with dozens of players have crashed it)."},
             {"debug", "false", "Log every packet."},
     };
 
@@ -116,6 +117,10 @@ public final class LceConfig {
 
     public int lanPort() {
         return intValue("lan-port", 25569, 1, 65535);
+    }
+
+    public int maxShownPlayers() {
+        return intValue("max-shown-players", 7, 0, 1000);
     }
 
     public boolean debug() {

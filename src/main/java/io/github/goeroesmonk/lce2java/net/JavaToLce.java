@@ -427,6 +427,7 @@ public final class JavaToLce {
                 this.dimension = dim;
                 this.gameMode = gm & 7;
                 this.entities.clear();
+                this.shownPlayers.clear();
                 this.world.clear();
                 this.pendingSend.clear();
                 this.pendingSendSet.clear();
@@ -549,7 +550,10 @@ public final class JavaToLce {
                     for (int i = start; i < start + n; i++) b.writeInt(this.entities.lce(ids[i]));
                     out.add(b);
                 }
-                for (int e : ids) this.entities.remove(e);
+                for (int e : ids) {
+                    this.entities.remove(e);
+                    this.shownPlayers.remove(e);
+                }
             }
             case 0x14 -> {
                 final ByteBuf b = pkt(0x1E);
@@ -1009,8 +1013,19 @@ public final class JavaToLce {
         return "flat".equalsIgnoreCase(javaType) ? "flat" : "default";
     }
 
+    /** Other players the LCE client has been given (Java entity ids), capped at maxShownPlayers. */
+    private final java.util.Set<Integer> shownPlayers = new java.util.HashSet<>();
+    int maxShownPlayers = Integer.MAX_VALUE;
+
     private void spawnPlayer(final ByteBuf in, final List<ByteBuf> out) {
         final int javaId = Types.readVarInt(in);
+        if (!this.shownPlayers.contains(javaId)) {
+            if (this.shownPlayers.size() >= this.maxShownPlayers) {
+                in.skipBytes(in.readableBytes());
+                return;
+            }
+            this.shownPlayers.add(javaId);
+        }
         final String uuid = Types.readJava(in);
         String name = Types.readJava(in);
         final int props = Types.readVarInt(in);
