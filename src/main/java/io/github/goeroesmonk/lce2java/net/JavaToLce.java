@@ -292,6 +292,55 @@ public final class JavaToLce {
         return b;
     }
 
+    /** Longest chat line (visible characters) sent to LCE. */
+    private static final int CHAT_WIDTH = 50;
+
+    /** Splits chat at newlines and spaces into short lines; each new line starts with the colour / formatting in force. */
+    static List<String> wrapChat(final String text) {
+        final List<String> lines = new java.util.ArrayList<>();
+        final StringBuilder line = new StringBuilder();
+        String style = "", styleAtSpace = "";
+        int visible = 0, space = -1;
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c == '§' && i + 1 < text.length()) {
+                final char code = text.charAt(++i);
+                final String s = "§" + code;
+                style = "klmnoKLMNO".indexOf(code) >= 0 ? style + s : s;
+                line.append(s);
+                continue;
+            }
+            if (c != '\n') {
+                if (c == ' ') {
+                    space = line.length();
+                    styleAtSpace = style;
+                }
+                line.append(c);
+                if (++visible <= CHAT_WIDTH) continue;
+            }
+            String rest = "";
+            if (c != '\n') {
+                final int cut = space > 0 ? space : line.length() - 1;
+                final String carry = space > 0 ? styleAtSpace : style;
+                rest = carry + line.substring(space > 0 ? cut + 1 : cut);
+                line.setLength(cut);
+            } else {
+                rest = style;
+            }
+            lines.add(line.toString());
+            line.setLength(0);
+            line.append(rest);
+            visible = 0;
+            for (int k = 0; k < rest.length(); k++) {
+                if (rest.charAt(k) == '§') k++;
+                else visible++;
+            }
+            space = -1;
+        }
+        if (visible > 0) lines.add(line.toString());
+        return lines;
+    }
+
     public ByteBuf chat(final String text) {
         final ByteBuf b = pkt(0x03);
         b.writeShort(0);      // e_ChatCustom
@@ -327,7 +376,7 @@ public final class JavaToLce {
             case 0x01 -> in.skipBytes(in.readableBytes()); // join game: handled at login
             case 0x02 -> { // chat
                 final String text = ChatText.toLegacy(Types.readJava(in));
-                if (!text.isEmpty()) out.add(chat(text));
+                for (final String line : wrapChat(text)) out.add(chat(line));
             }
             case 0x03 -> {
                 final ByteBuf b = pkt(0x04);
